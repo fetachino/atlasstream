@@ -36,7 +36,7 @@ jobs:
         run: go test -race ./... -count=1
 
   integration:
-    name: PostGIS and JetStream integration
+    name: PostGIS, JetStream, and API integration
     runs-on: ubuntu-latest
     services:
       postgres:
