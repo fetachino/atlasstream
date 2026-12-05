@@ -190,6 +190,36 @@ func TestIngestDuplicateIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestSameAttributesIgnoresJSONKeyOrder(t *testing.T) {
+	a := map[string]json.RawMessage{"meta": json.RawMessage(`{"lane_count":2,"reason":"water"}`)}
+	b := map[string]json.RawMessage{"meta": json.RawMessage(`{"reason":"water","lane_count":2}`)}
+	if !sameAttributes(a, b) {
+		t.Fatal("semantically equal attributes should match")
+	}
+	b["meta"] = json.RawMessage(`{"reason":"water","lane_count":3}`)
+	if sameAttributes(a, b) {
+		t.Fatal("different attributes should not match")
+	}
+}
+
+func TestIngestDuplicateWithoutOccurredAtIsIdempotent(t *testing.T) {
+	store := &fakeStore{created: true}
+	svc := New(store, &fakePublisher{}, nil, nil, "events")
+	firstNow := time.Now().UTC()
+	if _, err := svc.Ingest(context.Background(), testInput(), firstNow); err != nil {
+		t.Fatal(err)
+	}
+
+	store.created = false
+	second, err := svc.Ingest(context.Background(), testInput(), firstNow.Add(time.Second))
+	if err != nil {
+		t.Fatalf("retry without occurred_at should be a duplicate: %v", err)
+	}
+	if !second.Duplicate || second.Created {
+		t.Fatalf("unexpected duplicate result: %+v", second)
+	}
+}
+
 func TestIngestRejectsIDConflict(t *testing.T) {
 	store := &fakeStore{created: true}
 	pub := &fakePublisher{}

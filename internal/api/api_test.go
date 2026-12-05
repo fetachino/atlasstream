@@ -1,0 +1,100 @@
+package api
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/fetachino/atlasstream/internal/domain"
+)
+
+func TestParseEventFilter(t *testing.T) {
+	filter, err := parseEventFilter(url.Values{
+		"types":        {"power_outage,road_closure"},
+		"status":       {"processed,failed"},
+		"source":       {" sensor_feed "},
+		"min_severity": {"4"},
+		"since":        {"2026-01-01T00:00:00Z"},
+		"until":        {"2026-01-02T00:00:00Z"},
+		"bbox":         {"-122.4,47.5,-122.2,47.7"},
+		"limit":        {"25"},
+	})
+	if err != nil {
+		t.Fatalf("parse filter: %v", err)
+	}
+	if len(filter.Types) != 2 || filter.Types[0] != domain.TypePowerOutage || filter.Types[1] != domain.TypeRoadClosure {
+		t.Fatalf("types = %+v", filter.Types)
+	}
+	if len(filter.Statuses) != 2 || filter.Statuses[0] != domain.StatusProcessed {
+		t.Fatalf("statuses = %+v", filter.Statuses)
+	}
+	if filter.Source != "sensor_feed" || filter.MinSeverity != 4 || filter.Limit != 25 {
+		t.Fatalf("filter = %+v", filter)
+	}
+	if filter.Since == nil || filter.Until == nil || filter.BBox == nil {
+		t.Fatalf("time or bbox filter was dropped: %+v", filter)
+	}
+	if !filter.BBox.Valid() {
+		t.Fatalf("bbox = %+v, want valid", filter.BBox)
+	}
+
+	invalid := []url.Values{
+		{"types": {"meteor_strike"}},
+		{"status": {"lost"}},
+		{"min_severity": {"6"}},
+		{"since": {"yesterday"}},
+		{"bbox": {"-122.4,47.5,-122.2"}},
+		{"bbox": {"-122.4,47.7,-122.2,47.5"}},
+		{"limit": {"0"}},
+	}
+	for _, values := range invalid {
+		if _, err := parseEventFilter(values); err == nil {
+			t.Fatalf("parseEventFilter(%v) succeeded, want error", values)
+		}
+	}
+}
+
+func TestCreateEventRejectsBodyOverLimit(t *testing.T) {
+	cfg := testAPIConfig(false)
+	cfg.HTTP.MaxBodyBytes = 128
+	srv := New(Deps{Config: cfg})
+	body := `{"type":"road_closure","source":"body_limit","severity":3,` +
+		`"description":"` + strings.Repeat("a", 300) + `","latitude":47.6,"longitude":-122.3}`
+	rec := apiRequest(t, srv.Handler(), http.MethodPost, "/api/v1/events", body, "")
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413; body=%s", rec.Code, rec.Body.String())
+	}
+	env := decodeAPIEnvelope(t, rec)
+	if env.Error.Code != "payload_too_large" {
+		t.Fatalf("error code = %q, want payload_too_large", env.Error.Code)
+	}
+}
+
+func TestRateLimitRejectsBurst(t *testing.T) {
+	cfg := testAPIConfig(false)
+	cfg.HTTP.RateLimit = 0.001
+	cfg.HTTP.RateBurst = 1
+	srv := New(Deps{Config: cfg})
+
+	first := apiRequest(t, srv.Handler(), http.MethodPost, "/api/v1/events", `{`, "")
+	if first.Code != http.StatusBadRequest {
+		t.Fatalf("first request status = %d, want 400", first.Code)
+	}
+	second := apiRequest(t, srv.Handler(), http.MethodPost, "/api/v1/events", `{`, "")
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("second request status = %d, want 429; body=%s", second.Code, second.Body.String())
+	}
+	if second.Header().Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After = %q, want 1", second.Header().Get("Retry-After"))
+	}
+	env := decodeAPIEnvelope(t, second)
+	if env.Error.Code != "rate_limited" {
+		t.Fatalf("rate-limit code = %q, want rate_limited", env.Error.Code)
+	}
+
+	health := apiRequest(t, srv.Handler(), http.MethodGet, "/health", "", "")
+	if health.Code != http.StatusOK {
+		t.Fatalf("health after limit = %d, want 200", health.Code)
+	}
+}

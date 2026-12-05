@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -84,7 +85,7 @@ func (s *Service) Ingest(ctx context.Context, in domain.CreateEventInput, now ti
 		if getErr != nil {
 			return Result{}, fmt.Errorf("load existing event: %w", getErr)
 		}
-		if !sameContent(existing, event) {
+		if !sameContent(existing, event, in.OccurredAt != nil) {
 			return Result{}, domain.ErrIDConflict
 		}
 		if s.metrics != nil {
@@ -128,11 +129,35 @@ func (s *Service) Ingest(ctx context.Context, in domain.CreateEventInput, now ti
 	return Result{Event: event, Created: true}, nil
 }
 
-func sameContent(a, b domain.Event) bool {
+func sameContent(a, b domain.Event, compareOccurredAt bool) bool {
 	return a.Type == b.Type &&
 		a.Source == b.Source &&
 		a.Severity == b.Severity &&
 		a.Description == b.Description &&
 		a.Location == b.Location &&
-		a.OccurredAt.Equal(b.OccurredAt)
+		sameAttributes(a.Attributes, b.Attributes) &&
+		(!compareOccurredAt || a.OccurredAt.Equal(b.OccurredAt))
+}
+
+func sameAttributes(a, b map[string]json.RawMessage) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		other, ok := b[key]
+		if !ok {
+			return false
+		}
+		var av, bv any
+		if err := json.Unmarshal(value, &av); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(other, &bv); err != nil {
+			return false
+		}
+		if !reflect.DeepEqual(av, bv) {
+			return false
+		}
+	}
+	return true
 }
