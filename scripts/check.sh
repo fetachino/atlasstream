@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the same local quality gates as CI (without service-backed tests).
+# Run the local Go quality gates used by CI (without service-backed tests).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"

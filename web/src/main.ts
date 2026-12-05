@@ -430,7 +430,9 @@ function eventRow(event: EventRecord): HTMLButtonElement {
   const body = el("span", "event-body");
   body.append(el("span", "event-title", event.description));
   const metaLine = el("span", "event-meta");
-  const areaName = event.affected_areas?.[0]?.name ?? "Unenriched";
+  const areaName =
+    event.affected_areas?.[0]?.name ??
+    (event.status === "processed" ? "No area overlap" : "Unenriched");
   metaLine.append(
     el("span", undefined, meta.short),
     el("span", "sep", "·"),

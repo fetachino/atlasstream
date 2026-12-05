@@ -190,19 +190,22 @@ func run() error {
 	}
 
 	rng := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), uint64(os.Getpid())))
-	descriptions := []string{
-		"Load test lane closure",
-		"Load test transit delay",
-		"Load test power interruption",
-		"Load test weather advisory",
-		"Load test accessibility obstruction",
+	descriptions := map[domain.EventType]string{
+		domain.TypeRoadClosure:               "Load test lane closure",
+		domain.TypeTransitDelay:              "Load test transit delay",
+		domain.TypePowerOutage:               "Load test power interruption",
+		domain.TypeSevereWeather:             "Load test weather advisory",
+		domain.TypeAccessibilityObstruction:  "Load test accessibility obstruction",
+		domain.TypeInfrastructureMaintenance: "Load test infrastructure maintenance",
+		domain.TypeEmergencyDisruption:       "Load test emergency disruption",
 	}
 	producerErr := produce(ctx, opt.rate, total, func(index int) job {
+		eventType := domain.AllEventTypes[index%len(domain.AllEventTypes)]
 		return job{
 			index:       index,
-			eventType:   domain.AllEventTypes[index%len(domain.AllEventTypes)],
+			eventType:   eventType,
 			severity:    1 + index%5,
-			description: descriptions[index%len(descriptions)],
+			description: descriptions[eventType],
 			latitude:    47.58 + rng.Float64()*0.09,
 			longitude:   -122.37 + rng.Float64()*0.09,
 		}
