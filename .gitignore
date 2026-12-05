@@ -1,0 +1,41 @@
+# Build artifacts
+/bin/
+/dist/
+atlasstream
+atlasstream.exe
+loadgen
+loadgen.exe
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+web/coverage/
+
+# Environment and secrets
+.env
+.env.local
+*.local.env
+
+# Local data and databases
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Test output
+coverage.out
+coverage.html
+test-results/
+*.log
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Go workspace files
+go.work
+go.work.sum
