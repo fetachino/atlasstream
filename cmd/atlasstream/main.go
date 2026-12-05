@@ -75,7 +75,7 @@ func run() error {
 	}()
 
 	metrics := observability.NewMetrics(version.Version)
-	log := logger.With("service", cfg.Observability.ServiceName)
+	log := logger
 
 	db, err := store.Open(ctx, cfg.Database, metrics, log)
 	if err != nil {

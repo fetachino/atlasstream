@@ -6,12 +6,14 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/fetachino/atlasstream/internal/config"
 )
 
-// NewLogger builds a structured logger. JSON output is used everywhere except
-// interactive development, where text output is easier to read.
+// NewLogger builds a structured logger. JSON output is used by default outside
+// interactive development; ATLAS_LOG_FORMAT can force text or JSON in any
+// environment. ATLAS_LOG_LEVEL overrides the environment-aware default.
 func NewLogger(cfg config.Config, w io.Writer) *slog.Logger {
 	if w == nil {
 		w = os.Stdout
@@ -23,12 +25,30 @@ func NewLogger(cfg config.Config, w io.Writer) *slog.Logger {
 	case config.EnvTest:
 		level = slog.LevelWarn
 	}
+	switch strings.ToLower(cfg.Observability.LogLevel) {
+	case "debug":
+		level = slog.LevelDebug
+	case "info":
+		level = slog.LevelInfo
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	}
+
+	useJSON := cfg.Env != config.EnvDevelopment
+	switch strings.ToLower(cfg.Observability.LogFormat) {
+	case "json":
+		useJSON = true
+	case "text":
+		useJSON = false
+	}
 	opts := &slog.HandlerOptions{Level: level}
 	var handler slog.Handler
-	if cfg.Env == config.EnvDevelopment {
-		handler = slog.NewTextHandler(w, opts)
-	} else {
+	if useJSON {
 		handler = slog.NewJSONHandler(w, opts)
+	} else {
+		handler = slog.NewTextHandler(w, opts)
 	}
 	return slog.New(handler).With("service", cfg.Observability.ServiceName, "env", cfg.Env)
 }

@@ -45,6 +45,8 @@ func TestFromEnvOverrides(t *testing.T) {
 		"ATLAS_FAILURE_LAB_ENABLED":  "true",
 		"ATLAS_FAILURE_LAB_TOKEN":    "local-dev-token",
 		"ATLAS_WORKER_RESTART_DELAY": "1ms",
+		"ATLAS_LOG_LEVEL":            "warn",
+		"ATLAS_LOG_FORMAT":           "json",
 	}))
 	if err != nil {
 		t.Fatalf("FromEnv: %v", err)
@@ -61,6 +63,9 @@ func TestFromEnvOverrides(t *testing.T) {
 	if !cfg.FailureLab.Enabled {
 		t.Error("failure lab should be enabled")
 	}
+	if cfg.Observability.LogLevel != "warn" || cfg.Observability.LogFormat != "json" {
+		t.Errorf("unexpected log config: %+v", cfg.Observability)
+	}
 }
 
 func TestFromEnvRejectsInvalidValues(t *testing.T) {
@@ -75,6 +80,8 @@ func TestFromEnvRejectsInvalidValues(t *testing.T) {
 		{"bad env", "ATLAS_ENV", "moon", "ATLAS_ENV"},
 		{"bad origin", "ATLAS_CORS_ALLOWED_ORIGINS", "not-a-url", "CORS"},
 		{"lab without token", "ATLAS_FAILURE_LAB_ENABLED", "true", "FAILURE_LAB_TOKEN"},
+		{"bad log level", "ATLAS_LOG_LEVEL", "verbose", "ATLAS_LOG_LEVEL"},
+		{"bad log format", "ATLAS_LOG_FORMAT", "xml", "ATLAS_LOG_FORMAT"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

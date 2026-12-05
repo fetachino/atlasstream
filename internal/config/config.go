@@ -90,8 +90,11 @@ type FailureLab struct {
 	Token   string
 }
 
-// Observability holds metrics and tracing settings.
+// Observability holds logging, metrics, and tracing settings. Empty log values
+// select the environment-aware defaults used by observability.NewLogger.
 type Observability struct {
+	LogLevel       string
+	LogFormat      string
 	MetricsEnabled bool
 	TracingEnabled bool
 	OTLPEndpoint   string
@@ -166,6 +169,8 @@ func FromEnv(get func(string) (string, bool)) (*Config, error) {
 			Token:   p.str("ATLAS_FAILURE_LAB_TOKEN", ""),
 		},
 		Observability: Observability{
+			LogLevel:       p.str("ATLAS_LOG_LEVEL", ""),
+			LogFormat:      p.str("ATLAS_LOG_FORMAT", ""),
 			MetricsEnabled: p.bool("ATLAS_METRICS_ENABLED", true),
 			TracingEnabled: p.bool("ATLAS_TRACING_ENABLED", false),
 			OTLPEndpoint:   p.str("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
@@ -234,6 +239,16 @@ func (c *Config) validate() error {
 	}
 	if c.FailureLab.Enabled && c.FailureLab.Token == "" {
 		errs = append(errs, errors.New("ATLAS_FAILURE_LAB_TOKEN is required when the failure lab is enabled"))
+	}
+	switch strings.ToLower(c.Observability.LogLevel) {
+	case "", "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, errors.New("ATLAS_LOG_LEVEL must be one of debug, info, warn, error"))
+	}
+	switch strings.ToLower(c.Observability.LogFormat) {
+	case "", "auto", "text", "json":
+	default:
+		errs = append(errs, errors.New("ATLAS_LOG_FORMAT must be one of auto, text, json"))
 	}
 	if c.HTTP.AdminToken != "" && len(c.HTTP.AdminToken) < 16 {
 		errs = append(errs, errors.New("ATLAS_ADMIN_TOKEN must be at least 16 characters"))
