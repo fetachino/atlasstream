@@ -78,6 +78,7 @@ func scanEvent(row rowScanner) (domain.Event, error) {
 	}
 	return es.toDomain()
 }
+
 // CreateEvent inserts an event. It returns false when the event ID already
 // exists, which makes ingestion idempotent.
 func (s *Store) CreateEvent(ctx context.Context, e domain.Event) (bool, error) {

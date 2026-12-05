@@ -33,13 +33,19 @@ type Metrics struct {
 	ProcessingSeconds *prometheus.HistogramVec
 	EndToEndSeconds   prometheus.Histogram
 
-	WorkerBusy     prometheus.Gauge
-	WorkerTotal    prometheus.Gauge
-	WorkerRestarts prometheus.Counter
-	QueueDepth     prometheus.Gauge
-	InFlight       prometheus.Gauge
+	WorkerBusy      prometheus.Gauge
+	WorkerTotal     prometheus.Gauge
+	WorkerRestarts  prometheus.Counter
+	QueueDepth      prometheus.Gauge
+	InFlight        prometheus.Gauge
 	JSStreamPending prometheus.Gauge
 	JSAckPending    prometheus.Gauge
+
+	ConsumerFetchesDisabled prometheus.Gauge
+	WorkersPaused           prometheus.Gauge
+
+	FailureLabActive      prometheus.Gauge
+	FailureLabActivations *prometheus.CounterVec
 
 	DBDuration *prometheus.HistogramVec
 	DBErrors   *prometheus.CounterVec
@@ -129,6 +135,22 @@ func NewMetrics(version string) *Metrics {
 			Namespace: namespace, Name: "jetstream_ack_pending",
 			Help: "Messages delivered but not yet acknowledged.",
 		}),
+		ConsumerFetchesDisabled: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: namespace, Name: "consumer_fetches_disabled",
+			Help: "1 when the failure lab has paused JetStream fetches.",
+		}),
+		WorkersPaused: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: namespace, Name: "workers_paused",
+			Help: "1 when the failure lab has paused the worker pool.",
+		}),
+		FailureLabActive: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: namespace, Name: "failure_lab_active",
+			Help: "1 while a failure-lab fault is active.",
+		}),
+		FailureLabActivations: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Name: "failure_lab_activations_total",
+			Help: "Failure-lab faults activated by mode.",
+		}, []string{"mode"}),
 		DBDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: namespace, Name: "db_operation_duration_seconds",
 			Help:    "PostgreSQL query latency by operation.",
@@ -163,6 +185,8 @@ func NewMetrics(version string) *Metrics {
 		m.ProcessingSeconds, m.EndToEndSeconds,
 		m.WorkerBusy, m.WorkerTotal, m.WorkerRestarts, m.QueueDepth, m.InFlight,
 		m.JSStreamPending, m.JSAckPending,
+		m.ConsumerFetchesDisabled, m.WorkersPaused,
+		m.FailureLabActive, m.FailureLabActivations,
 		m.DBDuration, m.DBErrors,
 		m.APIRequests, m.APIDuration, m.APIErrors, m.buildInfo,
 	)

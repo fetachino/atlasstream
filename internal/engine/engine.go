@@ -51,14 +51,54 @@ type interruptHandle struct {
 	once sync.Once
 }
 
+// pauseGate suspends work until Resume is called or the context is canceled.
+// It is used by the failure lab to simulate queue saturation and consumer
+// interruption without stopping the process.
+type pauseGate struct {
+	mu     sync.Mutex
+	paused bool
+	notify chan struct{}
+}
+
+func newPauseGate() pauseGate {
+	return pauseGate{notify: make(chan struct{})}
+}
+
+func (g *pauseGate) Set(paused bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.paused == paused {
+		return
+	}
+	g.paused = paused
+	if paused {
+		g.notify = make(chan struct{})
+		return
+	}
+	close(g.notify)
+}
+
+func (g *pauseGate) Wait(ctx context.Context) {
+	g.mu.Lock()
+	paused, notify := g.paused, g.notify
+	g.mu.Unlock()
+	if !paused {
+		return
+	}
+	select {
+	case <-notify:
+	case <-ctx.Done():
+	}
+}
+
 // Engine owns the worker pool and the consumer fetch loop.
 type Engine struct {
-	cfg     Config
-	store   Store
+	cfg      Config
+	store    Store
 	consumer broker.Consumer
-	pub     broker.Publisher
-	metrics *observability.Metrics
-	log     *slog.Logger
+	pub      broker.Publisher
+	metrics  *observability.Metrics
+	log      *slog.Logger
 
 	queue     chan broker.Delivery
 	space     chan struct{}
@@ -74,6 +114,8 @@ type Engine struct {
 	mu           sync.Mutex
 	interrupts   map[int]*interruptHandle
 	nextWorker   int
+	workerGate   pauseGate
+	fetchGate    pauseGate
 	started      bool
 	shutdownOnce sync.Once
 }
@@ -128,6 +170,8 @@ func New(cfg Config, store Store, consumer broker.Consumer, pub broker.Publisher
 		stopCh:     make(chan struct{}),
 		fetchDone:  make(chan struct{}),
 		interrupts: make(map[int]*interruptHandle),
+		workerGate: newPauseGate(),
+		fetchGate:  newPauseGate(),
 	}
 }
 
@@ -188,9 +232,11 @@ func (e *Engine) Shutdown(ctx context.Context) error {
 }
 
 func (e *Engine) fetchLoop() {
+	defer e.wg.Done()
 	defer close(e.fetchDone)
 	backoff := 250 * time.Millisecond
 	for {
+		e.fetchGate.Wait(e.fetchCtx)
 		if e.fetchCtx.Err() != nil {
 			return
 		}
@@ -287,6 +333,7 @@ func (e *Engine) work(handle *interruptHandle) error {
 			return errWorkerTerminated
 		case delivery := <-e.queue:
 			e.signalSpace()
+			e.workerGate.Wait(e.runCtx)
 			e.process(delivery)
 		}
 	}
@@ -340,6 +387,33 @@ func (e *Engine) nakQueued() {
 			return
 		}
 	}
+}
+
+// SetWorkersPaused suspends the worker pool without stopping intake. Fetch
+// continues until the in-process queue fills, which is how the failure lab
+// demonstrates backpressure.
+func (e *Engine) SetWorkersPaused(paused bool) {
+	if e.metrics != nil {
+		if paused {
+			e.metrics.WorkersPaused.Set(1)
+		} else {
+			e.metrics.WorkersPaused.Set(0)
+		}
+	}
+	e.workerGate.Set(paused)
+}
+
+// SetConsumerPaused suspends JetStream fetches. Messages remain pending in the
+// durable consumer and are delivered after recovery.
+func (e *Engine) SetConsumerPaused(paused bool) {
+	if e.metrics != nil {
+		if paused {
+			e.metrics.ConsumerFetchesDisabled.Set(1)
+		} else {
+			e.metrics.ConsumerFetchesDisabled.Set(0)
+		}
+	}
+	e.fetchGate.Set(paused)
 }
 
 // TerminateWorker kills one worker goroutine to exercise supervision. It

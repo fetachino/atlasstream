@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	sourcePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{1,63}$`)
+	sourcePattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{1,63}$`)
 	attrKeyPattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 )
 

@@ -75,14 +75,14 @@ func Apply(ctx context.Context, st *store.Store, eventCount int, log *slog.Logge
 		// Seed rows are backfilled now, so processing latency stays realistic.
 		receivedAt := now
 		event := domain.Event{
-			ID:          uuid.NewSHA1(uuid.NameSpaceURL, []byte(fmt.Sprintf("atlasstream-seed-event-%03d", i))),
-			Type:        domain.EventType(template.Type),
-			Source:      "seed",
-			Severity:    severity,
-			Description: template.Descriptions[i%len(template.Descriptions)],
-			Location:    location,
-			OccurredAt:  occurredAt,
-			ReceivedAt:  receivedAt,
+			ID:           uuid.NewSHA1(uuid.NameSpaceURL, []byte(fmt.Sprintf("atlasstream-seed-event-%03d", i))),
+			Type:         domain.EventType(template.Type),
+			Source:       "seed",
+			Severity:     severity,
+			Description:  template.Descriptions[i%len(template.Descriptions)],
+			Location:     location,
+			OccurredAt:   occurredAt,
+			ReceivedAt:   receivedAt,
 			ImpactRadius: domain.ImpactRadiusMeters(domain.EventType(template.Type), severity),
 			Attributes: map[string]json.RawMessage{
 				"seed": json.RawMessage("true"),
@@ -115,10 +115,18 @@ func jitterPoint(rng *rand.Rand, ring [][2]float64) domain.Point {
 	minLon, minLat := ring[0][0], ring[0][1]
 	maxLon, maxLat := ring[0][0], ring[0][1]
 	for _, p := range ring {
-		if p[0] < minLon { minLon = p[0] }
-		if p[0] > maxLon { maxLon = p[0] }
-		if p[1] < minLat { minLat = p[1] }
-		if p[1] > maxLat { maxLat = p[1] }
+		if p[0] < minLon {
+			minLon = p[0]
+		}
+		if p[0] > maxLon {
+			maxLon = p[0]
+		}
+		if p[1] < minLat {
+			minLat = p[1]
+		}
+		if p[1] > maxLat {
+			maxLat = p[1]
+		}
 	}
 	lon := minLon + (maxLon-minLon)*(0.2+0.6*rng.Float64())
 	lat := minLat + (maxLat-minLat)*(0.2+0.6*rng.Float64())

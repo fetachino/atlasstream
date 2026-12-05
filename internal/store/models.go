@@ -116,16 +116,16 @@ type AreaSummary struct {
 // computed from the database so it reflects durable state rather than
 // in-process counters.
 type MetricsSummary struct {
-	GeneratedAt        time.Time         `json:"generated_at"`
-	WindowSeconds      int64             `json:"window_seconds"`
-	TotalEvents        int64             `json:"total_events"`
-	StatusCounts       map[string]int64  `json:"status_counts"`
-	ByType             []TypeCount       `json:"by_type"`
-	BySeverity         map[string]int64  `json:"by_severity"`
-	Latency            LatencyStats      `json:"processing_latency_ms"`
-	Throughput         []ThroughputPoint `json:"throughput_last_30m"`
-	DeadLetteredTotal  int64             `json:"dead_lettered_total"`
-	TopAreas           []AreaSummary     `json:"top_areas"`
+	GeneratedAt       time.Time         `json:"generated_at"`
+	WindowSeconds     int64             `json:"window_seconds"`
+	TotalEvents       int64             `json:"total_events"`
+	StatusCounts      map[string]int64  `json:"status_counts"`
+	ByType            []TypeCount       `json:"by_type"`
+	BySeverity        map[string]int64  `json:"by_severity"`
+	Latency           LatencyStats      `json:"processing_latency_ms"`
+	Throughput        []ThroughputPoint `json:"throughput_last_30m"`
+	DeadLetteredTotal int64             `json:"dead_lettered_total"`
+	TopAreas          []AreaSummary     `json:"top_areas"`
 }
 
 // ReplayFilter selects stored events to republish through the pipeline.

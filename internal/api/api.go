@@ -14,6 +14,7 @@ import (
 	"github.com/fetachino/atlasstream/internal/broker"
 	"github.com/fetachino/atlasstream/internal/config"
 	"github.com/fetachino/atlasstream/internal/engine"
+	"github.com/fetachino/atlasstream/internal/failurelab"
 	"github.com/fetachino/atlasstream/internal/ingest"
 	"github.com/fetachino/atlasstream/internal/observability"
 	"github.com/fetachino/atlasstream/internal/store"
@@ -22,14 +23,15 @@ import (
 
 // Deps is everything the HTTP server needs. Optional fields are nil in tests.
 type Deps struct {
-	Config    config.Config
-	Store     *store.Store
-	Ingest    *ingest.Service
-	Engine    *engine.Engine
-	Publisher broker.Publisher
-	Consumer  broker.Consumer
-	Metrics   *observability.Metrics
-	Log       *slog.Logger
+	Config     config.Config
+	Store      *store.Store
+	Ingest     *ingest.Service
+	Engine     *engine.Engine
+	Publisher  broker.Publisher
+	Consumer   broker.Consumer
+	FailureLab *failurelab.Controller
+	Metrics    *observability.Metrics
+	Log        *slog.Logger
 }
 
 // Server owns the router and long-lived handler state.
@@ -64,6 +66,7 @@ func (s *Server) routes() http.Handler {
 	if s.limiter != nil {
 		r.Use(s.rateLimit)
 	}
+	r.Use(s.failureLabGate)
 	r.Use(chimw.Timeout(s.deps.Config.HTTP.RequestTimeout))
 
 	r.Get("/health", s.health)
@@ -86,6 +89,14 @@ func (s *Server) routes() http.Handler {
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(s.requireAdmin)
 				r.Post("/replay", s.replay)
+			})
+		}
+		if s.deps.FailureLab != nil && s.deps.FailureLab.Enabled() {
+			r.Group(func(r chi.Router) {
+				r.Use(s.requireFailureLab)
+				r.Get("/admin/failure-lab", s.failureLabState)
+				r.Post("/admin/failure-lab/activate", s.activateFailureLab)
+				r.Post("/admin/failure-lab/stop", s.stopFailureLab)
 			})
 		}
 	})
@@ -112,7 +123,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	checks := map[string]string{}
 	ready := true
-	if err := s.deps.Store.Ping(ctx); err != nil {
+	if s.deps.FailureLab != nil && s.deps.FailureLab.DatabaseUnavailable() {
+		checks["database"] = "fault-injected"
+		ready = false
+	} else if err := s.deps.Store.Ping(ctx); err != nil {
 		checks["database"] = "unavailable"
 		ready = false
 	} else {

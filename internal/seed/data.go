@@ -72,7 +72,7 @@ var Assets = []AssetSeed{
 
 // Event templates keep demo descriptions plausible and type-specific.
 type eventTemplate struct {
-	Type        string
+	Type         string
 	Descriptions []string
 }
 

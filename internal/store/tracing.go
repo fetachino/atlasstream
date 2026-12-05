@@ -55,4 +55,3 @@ func classifySQL(tag string) string {
 		return "other"
 	}
 }
-

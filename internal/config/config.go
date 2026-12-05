@@ -70,16 +70,16 @@ type NATS struct {
 
 // Engine holds worker pool and processing settings.
 type Engine struct {
-	Workers           int
-	QueueDepth        int
-	ProcessTimeout    time.Duration
-	MaxAttempts       int
-	RetryBaseDelay    time.Duration
-	RetryMaxDelay     time.Duration
-	AckWait           time.Duration
-	MaxAckPending     int
-	ReconcileInterval time.Duration
-	StalePublishAfter time.Duration
+	Workers            int
+	QueueDepth         int
+	ProcessTimeout     time.Duration
+	MaxAttempts        int
+	RetryBaseDelay     time.Duration
+	RetryMaxDelay      time.Duration
+	AckWait            time.Duration
+	MaxAckPending      int
+	ReconcileInterval  time.Duration
+	StalePublishAfter  time.Duration
 	WorkerRestartDelay time.Duration
 }
 

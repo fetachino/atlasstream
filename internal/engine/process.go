@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"time"
 
@@ -131,6 +132,11 @@ func (e *Engine) fail(ctx context.Context, delivery broker.Delivery, event domai
 // message ID so repeated attempts cannot create duplicate dead letters.
 func (e *Engine) deadLetter(ctx context.Context, delivery broker.Delivery, event domain.Event, attempts int, reason string, record bool) {
 	payload := delivery.Data()
+	if !json.Valid(payload) {
+		// Preserve malformed bytes inside a valid JSON string so the dead letter
+		// itself remains publishable and inspectable.
+		payload = json.RawMessage(strconv.Quote(string(payload)))
+	}
 	dl := domain.DeadLetter{
 		EventID:  event.ID,
 		Subject:  delivery.Subject(),

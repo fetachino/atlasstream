@@ -19,13 +19,13 @@ type EventType string
 // Supported event types. The set is closed; unknown types are rejected at
 // ingestion so that metrics and impact rules stay bounded.
 const (
-	TypeRoadClosure                EventType = "road_closure"
-	TypeTransitDelay               EventType = "transit_delay"
-	TypePowerOutage                EventType = "power_outage"
-	TypeSevereWeather              EventType = "severe_weather"
-	TypeAccessibilityObstruction   EventType = "accessibility_obstruction"
-	TypeInfrastructureMaintenance  EventType = "infrastructure_maintenance"
-	TypeEmergencyDisruption        EventType = "emergency_disruption"
+	TypeRoadClosure               EventType = "road_closure"
+	TypeTransitDelay              EventType = "transit_delay"
+	TypePowerOutage               EventType = "power_outage"
+	TypeSevereWeather             EventType = "severe_weather"
+	TypeAccessibilityObstruction  EventType = "accessibility_obstruction"
+	TypeInfrastructureMaintenance EventType = "infrastructure_maintenance"
+	TypeEmergencyDisruption       EventType = "emergency_disruption"
 )
 
 // AllEventTypes lists every accepted event type in a stable order.
@@ -188,12 +188,12 @@ type Enrichment struct {
 // DeadLetter records an event that exhausted its processing attempts or failed
 // validation permanently.
 type DeadLetter struct {
-	EventID     uuid.UUID       `json:"event_id"`
-	Subject     string          `json:"subject"`
-	Reason      string          `json:"reason"`
-	Attempts    int             `json:"attempts"`
-	Payload     json.RawMessage `json:"payload"`
-	FailedAt    time.Time       `json:"failed_at"`
+	EventID  uuid.UUID       `json:"event_id"`
+	Subject  string          `json:"subject"`
+	Reason   string          `json:"reason"`
+	Attempts int             `json:"attempts"`
+	Payload  json.RawMessage `json:"payload"`
+	FailedAt time.Time       `json:"failed_at"`
 }
 
 // DeadLetterEventSubject builds the JetStream subject for a dead letter.

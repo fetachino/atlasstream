@@ -54,7 +54,7 @@ func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
 			s.jsonError(w, r, http.StatusConflict, "id_conflict", "an event with this id already exists with different content", nil)
 		case errors.As(err, &publishErr):
 			s.jsonError(w, r, http.StatusServiceUnavailable, "publish_unavailable", "event was stored but not published; retry the request", map[string]any{
-				"event_id": publishErr.EventID.String(),
+				"event_id":  publishErr.EventID.String(),
 				"retryable": true,
 			})
 		default:
@@ -261,9 +261,9 @@ func (s *Server) affectedAreas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.jsonData(w, http.StatusOK, areas, map[string]any{
-		"count":           len(areas),
-		"window_seconds":  int64(window.Seconds()),
-		"min_severity":    minSeverity,
+		"count":          len(areas),
+		"window_seconds": int64(window.Seconds()),
+		"min_severity":   minSeverity,
 	})
 }
 
