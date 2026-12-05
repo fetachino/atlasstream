@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+bin
+dist
+coverage.out
+web/node_modules
+web/dist
+docs/screenshots
+loadtest/results
