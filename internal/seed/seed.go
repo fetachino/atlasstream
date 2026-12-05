@@ -72,6 +72,8 @@ func Apply(ctx context.Context, st *store.Store, eventCount int, log *slog.Logge
 		}
 		location := jitterPoint(rng, neighborhood.Ring)
 		occurredAt := now.Add(-time.Duration(i+1) * 10 * time.Minute)
+		// Seed rows are backfilled now, so processing latency stays realistic.
+		receivedAt := now
 		event := domain.Event{
 			ID:          uuid.NewSHA1(uuid.NameSpaceURL, []byte(fmt.Sprintf("atlasstream-seed-event-%03d", i))),
 			Type:        domain.EventType(template.Type),
@@ -80,7 +82,7 @@ func Apply(ctx context.Context, st *store.Store, eventCount int, log *slog.Logge
 			Description: template.Descriptions[i%len(template.Descriptions)],
 			Location:    location,
 			OccurredAt:  occurredAt,
-			ReceivedAt:  occurredAt.Add(20 * time.Second),
+			ReceivedAt:  receivedAt,
 			ImpactRadius: domain.ImpactRadiusMeters(domain.EventType(template.Type), severity),
 			Attributes: map[string]json.RawMessage{
 				"seed": json.RawMessage("true"),

@@ -37,9 +37,10 @@ const affectedAreasSQL = `
 	JOIN events e ON e.id = ea.event_id
 	LEFT JOIN LATERAL (
 	    SELECT count(DISTINCT ea2.asset_id) AS asset_count
-	    FROM event_areas ea2
+	    FROM event_assets ea2
+	    JOIN assets a2 ON a2.id = ea2.asset_id
 	    JOIN events e2 ON e2.id = ea2.event_id
-	    WHERE ea2.neighborhood_id = n.id
+	    WHERE a2.neighborhood_id = n.id
 	      AND e2.status = 'processed'
 	      AND e2.occurred_at >= now() - make_interval(secs => $1)
 	      AND e2.severity >= $2

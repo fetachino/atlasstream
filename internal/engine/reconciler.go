@@ -14,6 +14,9 @@ import (
 // confirmed as published. It is the outbox-lite half of the durability story:
 // ingestion never depends on the broker being available.
 func (e *Engine) RunReconciler(ctx context.Context) {
+	// Publish any backlog immediately after a restart; the periodic pass then
+	// handles ingestion that raced with the broker.
+	e.reconcile(ctx)
 	ticker := time.NewTicker(e.cfg.ReconcileInterval)
 	defer ticker.Stop()
 	for {
