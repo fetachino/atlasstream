@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#080c11" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="description" content="AtlasStream operations dashboard for real-time geospatial infrastructure events." />
+    <title>AtlasStream · Geospatial Event Operations</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="AtlasStream home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" role="img">
+              <circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-opacity=".28" />
+              <circle cx="20" cy="20" r="10.5" fill="none" stroke="currentColor" stroke-opacity=".45" />
+              <path d="M20 3a17 17 0 0 1 14.7 8.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              <circle cx="20" cy="20" r="3.4" fill="currentColor" />
+              <circle cx="31" cy="11.5" r="2.2" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong>AtlasStream</strong>
+            <small>Geospatial event operations</small>
+          </span>
+        </a>
+        <div class="topbar-status" id="system-status" role="status" aria-live="polite">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-label">Connecting</span>
+          <span class="status-sep" aria-hidden="true"></span>
+          <span class="status-detail" id="status-detail">API + JetStream</span>
+        </div>
+        <div class="topbar-actions">
+          <span class="updated" id="updated-at">Not yet loaded</span>
+          <label class="toggle" title="Automatically refresh every 10 seconds">
+            <input type="checkbox" id="auto-refresh" checked />
+            <span class="toggle-track" aria-hidden="true"></span>
+            <span>Auto refresh</span>
+          </label>
+          <button class="btn btn-primary" id="refresh-btn" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.2 8.4A6.5 6.5 0 1 0 16 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><path d="M16.4 3.6v4.8h-4.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="rail rail-left" aria-label="Operational overview">
+          <section class="panel" aria-labelledby="window-heading">
+            <div class="panel-head">
+              <h2 id="window-heading">Operational window</h2>
+              <span class="panel-hint" id="window-label">Last 24 hours</span>
+            </div>
+            <div class="metric-grid" id="metrics"></div>
+            <div class="sparkline-block">
+              <div class="sparkline-head">
+                <span>Throughput</span>
+                <span class="sparkline-meta" id="sparkline-meta">last 30 min</span>
+              </div>
+              <svg class="sparkline" id="sparkline" viewBox="0 0 240 56" preserveAspectRatio="none" role="img" aria-label="Event throughput for the last 30 minutes"></svg>
+              <div class="sparkline-foot"><span>30 min ago</span><span id="sparkline-total">0 processed</span><span>now</span></div>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="types-heading">
+            <div class="panel-head">
+              <h2 id="types-heading">Event mix</h2>
+              <span class="panel-hint">by type</span>
+            </div>
+            <div class="type-breakdown" id="type-breakdown"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="areas-heading">
+            <div class="panel-head">
+              <h2 id="areas-heading">Disruption pressure</h2>
+              <span class="panel-hint">top areas</span>
+            </div>
+            <div class="area-list" id="area-list"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="pipeline-heading">
+            <div class="panel-head">
+              <h2 id="pipeline-heading">Pipeline</h2>
+              <span class="panel-hint" id="pipeline-version">—</span>
+            </div>
+            <dl class="pipeline-grid" id="pipeline"></dl>
+          </section>
+        </aside>
+
+        <section class="center" aria-label="Map and event stream">
+          <div class="map-shell">
+            <div id="map" class="map-canvas" role="application" aria-label="Map of infrastructure events around Seattle"></div>
+            <div class="map-shade" aria-hidden="true"></div>
+            <div class="map-toolbar">
+              <div class="map-title">
+                <span class="eyebrow">Seattle · demo geography</span>
+                <h1>Live infrastructure map</h1>
+              </div>
+              <div class="map-controls">
+                <label class="check">
+                  <input type="checkbox" id="areas-toggle" checked />
+                  <span>Impact areas</span>
+                </label>
+                <button class="btn btn-ghost btn-small" id="reset-view" type="button" title="Fit all events in view">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 3H3v3.5M13.5 3H17v3.5M17 13.5V17h-3.5M6.5 17H3v-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  Reset view
+                </button>
+              </div>
+            </div>
+            <div class="map-legend" id="map-legend"></div>
+            <div class="neighborhood-filter" id="neighborhood-filter" hidden>
+              <span>Area filter</span>
+              <strong id="neighborhood-name"></strong>
+              <button type="button" id="clear-neighborhood" aria-label="Clear neighborhood filter">×</button>
+            </div>
+            <div class="map-status" id="map-status" hidden></div>
+          </div>
+
+          <section class="panel feed" aria-labelledby="feed-heading">
+            <div class="feed-head">
+              <div class="feed-title">
+                <h2 id="feed-heading">Event stream</h2>
+                <span class="count-badge" id="feed-count">0</span>
+                <span class="feed-sub" id="feed-sub">Last 24 hours</span>
+              </div>
+              <div class="feed-tools">
+                <label class="search">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="m13.4 13.4 3.1 3.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+                  <input id="search" type="search" placeholder="Search description, source, ID" autocomplete="off" />
+                </label>
+                <button class="btn btn-ghost btn-small" id="load-more" type="button" hidden>Load more</button>
+              </div>
+            </div>
+            <div class="type-chips" id="type-chips" role="group" aria-label="Filter by event type"></div>
+            <div class="feed-scroll" id="feed-scroll">
+              <div class="feed-list" id="feed-list"></div>
+              <div class="empty-state" id="feed-empty" hidden>
+                <p class="empty-title">No events match the current filters</p>
+                <p class="empty-copy">Adjust the type chips or search query, or wait for the next ingest cycle.</p>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <aside class="rail rail-right detail" id="detail" aria-label="Event detail" aria-live="polite">
+          <div id="detail-content"></div>
+        </aside>
+      </main>
+
+      <div class="error-banner" id="error-banner" role="alert" hidden>
+        <div><strong>API request failed</strong><span id="error-message"></span></div>
+        <button class="btn btn-ghost btn-small" id="retry-btn" type="button">Retry</button>
+      </div>
+      <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+    </div>
+    <noscript>AtlasStream requires JavaScript to render the live map.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

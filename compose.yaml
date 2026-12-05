@@ -67,9 +67,10 @@ services:
       context: ./web
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+        VITE_API_BASE: ${VITE_API_BASE:-}
+        VITE_BASEMAP_STYLE: ${VITE_BASEMAP_STYLE:-}
     ports:
-      - "${WEB_PORT:-3000}:8080"
+      - "${WEB_PORT:-3000}:80"
     depends_on:
       api:
         condition: service_healthy
