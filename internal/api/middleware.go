@@ -61,7 +61,7 @@ func (s *Server) instrument(next http.Handler) http.Handler {
 		if s.deps.Metrics != nil {
 			s.deps.Metrics.APIRequests.WithLabelValues(r.Method, pattern, strconv.Itoa(status)).Inc()
 			s.deps.Metrics.APIDuration.WithLabelValues(r.Method, pattern).Observe(time.Since(start).Seconds())
-			if status >= 500 {
+			if status >= 400 {
 				s.deps.Metrics.APIErrors.WithLabelValues(pattern, strconv.Itoa(status)).Inc()
 			}
 		}

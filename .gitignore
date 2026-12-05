@@ -1,10 +1,10 @@
 # Build artifacts
 /bin/
 /dist/
-atlasstream
-atlasstream.exe
-loadgen
-loadgen.exe
+/atlasstream
+/atlasstream.exe
+/loadgen
+/loadgen.exe
 
 # Frontend
 web/node_modules/
@@ -22,6 +22,9 @@ web/coverage/
 *.sqlite
 *.sqlite3
 data/
+
+# Load-test artifacts
+loadtest-*.json
 
 # Test output
 coverage.out

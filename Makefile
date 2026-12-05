@@ -9,7 +9,7 @@ LDFLAGS := -s -w \
   -X github.com/fetachino/atlasstream/internal/version.Commit=$(COMMIT) \
   -X github.com/fetachino/atlasstream/internal/version.BuildDate=$(BUILD_DATE)
 
-.PHONY: help build run fmt vet test test-race test-integration cover frontend-install frontend-build frontend-dev docker-up docker-down observability-up seed loadtest bench clean
+.PHONY: help build run fmt fmt-check vet test test-race test-integration cover frontend-install frontend-build frontend-dev docker-up docker-down stack-up stack-down observability-up seed loadtest bench clean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -23,6 +23,9 @@ run: ## Run the server with the local .env configuration
 fmt: ## Format Go sources
 	$(GO) fmt ./...
 
+fmt-check: ## Fail if any Go source is not gofmt-clean
+	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:" && gofmt -l . && exit 1)
+
 vet: ## Run go vet
 	$(GO) vet ./...
 
@@ -32,17 +35,17 @@ test: ## Run unit tests
 test-race: ## Run unit tests with the race detector
 	$(GO) test -race ./... -count=1
 
-test-integration: ## Run integration tests against Docker services
-	ATLAS_TEST_DATABASE_URL=$${ATLAS_TEST_DATABASE_URL:-postgres://atlas:atlas@localhost:5432/atlasstream_test?sslmode=disable} \
+test-integration: ## Run tests against local PostGIS and NATS
+	ATLAS_TEST_DATABASE_URL=$${ATLAS_TEST_DATABASE_URL:-postgres://atlas:atlas@localhost:5432/atlasstream?sslmode=disable} \
 	ATLAS_TEST_NATS_URL=$${ATLAS_TEST_NATS_URL:-nats://localhost:4222} \
-	$(GO) test -tags=integration ./... -count=1
+	$(GO) test ./... -count=1
 
 cover: ## Write coverage profile and summary
 	$(GO) test ./... -coverprofile=coverage.out -count=1
 	$(GO) tool cover -func=coverage.out | tail -n 1
 
-frontend-install: ## Install dashboard dependencies
-	cd web && npm install
+frontend-install: ## Install dashboard dependencies from the lockfile
+	cd web && npm ci
 
 frontend-build: ## Build the dashboard into web/dist
 	cd web && npm run build
@@ -50,23 +53,29 @@ frontend-build: ## Build the dashboard into web/dist
 frontend-dev: ## Run the dashboard dev server
 	cd web && npm run dev
 
-docker-up: ## Start Postgres and NATS
+docker-up: ## Start Postgres and NATS only
 	docker compose up -d postgres nats
 
 docker-down: ## Stop the local stack
 	docker compose down
 
-observability-up: ## Start the stack with Prometheus and Grafana
-	docker compose --profile observability up -d --build
+stack-up: ## Build and start the complete local stack
+	docker compose --profile dashboard up -d --build
+
+stack-down: ## Stop the complete local stack
+	docker compose down
+
+observability-up: ## Start the full stack plus Prometheus and Grafana
+	docker compose --profile dashboard --profile observability up -d --build
 
 seed: ## Load the Seattle demo dataset
 	$(GO) run ./cmd/seed
 
-loadtest: ## Run the Go load generator (see loadtest/README.md)
-	$(GO) run ./cmd/loadgen -rate 50 -duration 30s
+loadtest: ## Run the load generator against a running API
+	$(GO) run ./cmd/loadgen -url $${ATLAS_API_URL:-http://localhost:8080} -rate $${LOAD_RATE:-50} -duration $${LOAD_DURATION:-30s}
 
-bench: ## Run pipeline benchmarks
-	$(GO) test -run '^$$' -bench . -benchmem ./internal/engine/
+bench: ## Run reproducible pipeline microbenchmarks
+	$(GO) test -run '^$$' -bench . -benchmem -count=5 ./internal/engine ./internal/domain ./internal/ingest
 
 clean: ## Remove build artifacts
 	rm -rf bin coverage.out

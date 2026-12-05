@@ -1,0 +1,87 @@
+groups:
+  - name: atlasstream-availability
+    rules:
+      - alert: AtlasStreamDown
+        expr: up{job="atlasstream"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AtlasStream API is not scrapeable"
+          description: "Prometheus has failed to scrape the AtlasStream API for two minutes. The process may be down, wedged, or unreachable on the compose network."
+          runbook_url: "https://github.com/fetachino/atlasstream/blob/main/docs/runbook.md#atlasstreamdown"
+
+  - name: atlasstream-api
+    rules:
+      - alert: AtlasStreamHighAPIErrorRate
+        expr: |
+          (
+            sum(rate(atlas_api_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(atlas_api_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of AtlasStream API requests are failing"
+          description: "The five-minute server-error ratio is above 5%. Check /ready, database health, and the API error logs before assuming traffic is the cause."
+          runbook_url: "https://github.com/fetachino/atlasstream/blob/main/docs/runbook.md#high-api-error-rate"
+
+      - alert: AtlasStreamSlowAPIP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(atlas_api_request_duration_seconds_bucket[5m]))
+          ) > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AtlasStream API p95 latency is above 2 seconds"
+          description: "Sustained API latency above two seconds usually means database contention, a slow spatial query, or downstream backpressure. Check PostgreSQL and the DB duration histogram."
+          runbook_url: "https://github.com/fetachino/atlasstream/blob/main/docs/runbook.md#slow-api"
+
+  - name: atlasstream-pipeline
+    rules:
+      - alert: AtlasStreamConsumerBacklog
+        expr: max(atlas_jetstream_pending) > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "JetStream consumer backlog is above 1,000 messages"
+          description: "The processing pipeline is not keeping up with ingestion. Check worker health, database latency, and whether the failure lab has paused consumers."
+          runbook_url: "https://github.com/fetachino/atlasstream/blob/main/docs/runbook.md#consumer-backlog"
+
+      - alert: AtlasStreamDeadLetters
+        expr: increase(atlas_events_dead_lettered_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AtlasStream has dead-lettered events in the last ten minutes"
+          description: "One or more events exhausted their processing attempts. Inspect the reason and payload in the ATLAS_DEAD_LETTERS stream before replaying."
+          runbook_url: "https://github.com/fetachino/atlasstream/blob/main/docs/runbook.md#dead-letters"
+
+      - alert: AtlasStreamWorkerRestarts
+        expr: increase(atlas_worker_restarts_total[10m]) > 3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AtlasStream workers are restarting repeatedly"
+          description: "More than three worker restarts in ten minutes indicates repeated panics or unexpected terminations. Inspect structured logs for the worker panic value."
+          runbook_url: "https://github.com/fetachino/atlasstream/blob/main/docs/runbook.md#worker-restarts"
+
+      - alert: AtlasStreamEndToEndSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(atlas_event_end_to_end_seconds_bucket[10m]))
+          ) > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AtlasStream p95 event latency is above 30 seconds"
+          description: "Events are taking too long from acceptance to enrichment. Check consumer backlog, DB latency, and worker saturation."
+          runbook_url: "https://github.com/fetachino/atlasstream/blob/main/docs/runbook.md#slow-pipeline"

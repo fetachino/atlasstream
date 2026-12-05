@@ -261,8 +261,11 @@ func resetEvents(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
 // select the same events.
 func (s *Store) PrepareReplay(ctx context.Context, f ReplayFilter) ([]domain.Event, error) {
 	limit := f.Limit
-	if limit <= 0 || limit > 1000 {
+	if limit <= 0 {
 		limit = 100
+	}
+	if limit > 1000 {
+		limit = 1000
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
