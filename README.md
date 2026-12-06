@@ -464,6 +464,13 @@ Coverage includes:
 
 The same quality gates run in [.github/workflows/ci.yml](.github/workflows/ci.yml): `gofmt`, `go vet`, race-tested unit and integration suites, the dashboard build, base and HA Compose validation, container builds, and a rendered Kubernetes manifest check. Tagged releases build multi-architecture images and publish them to GHCR with SBOM and provenance attestations via [.github/workflows/release.yml](.github/workflows/release.yml).
 
+```bash
+docker pull ghcr.io/fetachino/atlasstream:v0.2.0       # API and worker binary
+docker pull ghcr.io/fetachino/atlasstream-web:v0.2.0   # dashboard, static files behind nginx
+```
+
+Both images are published for `linux/amd64` and `linux/arm64`, tagged with the full version (`v0.2.0`), the semver form (`0.2.0`), and `latest`. The manifests under [deploy/k8s](deploy/k8s) reference the `v`-prefixed tags.
+
 ## Benchmarks and load tests
 
 CPU-level benchmarks are reproducible with:
