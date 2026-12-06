@@ -5,6 +5,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -82,6 +83,11 @@ func (s *Service) Ingest(ctx context.Context, in domain.CreateEventInput, now ti
 	}
 	if !created {
 		existing, getErr := s.store.GetEvent(ctx, event.ID)
+		if errors.Is(getErr, domain.ErrNotFound) {
+			// The UUID exists in another tenant. Do not disclose its contents;
+			// report a global identifier conflict instead of a server error.
+			return Result{}, domain.ErrIDConflict
+		}
 		if getErr != nil {
 			return Result{}, fmt.Errorf("load existing event: %w", getErr)
 		}

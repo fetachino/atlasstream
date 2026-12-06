@@ -22,7 +22,12 @@ const COLOR_MATCH = colorMatch as unknown as maplibregl.ExpressionSpecification;
 
 const EMPTY: FeatureCollection<Point> = { type: "FeatureCollection", features: [] };
 
-const STYLE: StyleSpecification = {
+const BASEMAP_MODE = (
+  (import.meta.env.VITE_BASEMAP_MODE as string | undefined) ?? "offline"
+).toLowerCase();
+const OFFLINE_BASEMAP = BASEMAP_MODE === "offline";
+
+const REMOTE_STYLE: StyleSpecification = {
   version: 8,
   glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
   sources: {
@@ -52,6 +57,32 @@ const STYLE: StyleSpecification = {
   ],
 };
 
+const LOCAL_STYLE: StyleSpecification = {
+  version: 8,
+  name: "AtlasStream local",
+  sources: {},
+  layers: [
+    { id: "background", type: "background", paint: { "background-color": "#0a1119" } },
+  ],
+};
+
+const STYLE = OFFLINE_BASEMAP ? LOCAL_STYLE : REMOTE_STYLE;
+
+function geometryCenter(geometry: Polygon | MultiPolygon): [number, number] | null {
+  const rings = geometry.type === "Polygon" ? geometry.coordinates : geometry.coordinates.flat();
+  let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+  for (const ring of rings) {
+    for (const [lon, lat] of ring) {
+      minLon = Math.min(minLon, lon);
+      minLat = Math.min(minLat, lat);
+      maxLon = Math.max(maxLon, lon);
+      maxLat = Math.max(maxLat, lat);
+    }
+  }
+  if (!Number.isFinite(minLon) || !Number.isFinite(minLat)) return null;
+  return [(minLon + maxLon) / 2, (minLat + maxLat) / 2];
+}
+
 export interface MapOptions {
   onSelect: (eventId: string) => void;
   onUnavailable?: (message: string) => void;
@@ -78,12 +109,16 @@ export class EventMap {
   private readonly popup: maplibregl.Popup;
   private events: EventRecord[] = [];
   private areaFeatures: Feature<Polygon | MultiPolygon, AreaProperties>[] = [];
+  private neighborhoodFeatures: Feature<Polygon | MultiPolygon, { name: string }>[] = [];
   private selectedId: string | null = null;
   private ready = false;
   private pendingFit = false;
   private pendingSelect: string | null = null;
+  private readonly clusterLabels = new Map<number, maplibregl.Marker>();
+  private readonly neighborhoodLabels = new Map<string, maplibregl.Marker>();
   private areasVisible = true;
   private readonly styleUrl = import.meta.env.VITE_BASEMAP_STYLE as string | undefined;
+  private readonly offlineBasemap = OFFLINE_BASEMAP && !this.styleUrl;
 
   constructor(container: HTMLElement, opts: MapOptions) {
     this.opts = opts;
@@ -104,6 +139,7 @@ export class EventMap {
     });
 
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
 
     this.map.on("load", () => {
@@ -112,7 +148,14 @@ export class EventMap {
       this.map.resize();
       this.syncEvents();
       this.syncAreas();
+      this.syncNeighborhoods();
       this.syncSelection();
+      this.syncClusterLabels();
+      this.map.on("idle", () => this.syncClusterLabels());
+      this.map.on("moveend", () => {
+        this.syncClusterLabels();
+        this.syncNeighborhoodLabels();
+      });
       if (this.pendingFit) {
         this.pendingFit = false;
         this.fitEvents(this.events);
@@ -132,6 +175,25 @@ export class EventMap {
   }
 
   private addLayers(): void {
+    if (this.offlineBasemap) {
+      this.map.addSource("neighborhoods", { type: "geojson", data: emptyCollection() });
+      this.map.addLayer({
+        id: "neighborhoods-fill",
+        type: "fill",
+        source: "neighborhoods",
+        paint: { "fill-color": "#152434", "fill-opacity": 0.96 },
+      });
+      this.map.addLayer({
+        id: "neighborhoods-line",
+        type: "line",
+        source: "neighborhoods",
+        paint: {
+          "line-color": "#30485e",
+          "line-width": 1,
+          "line-opacity": 0.9,
+        },
+      });
+    }
     this.map.addSource("areas", { type: "geojson", data: emptyCollection() });
     this.map.addSource("impact", { type: "geojson", data: emptyCollection() });
     this.map.addSource("events", {
@@ -193,22 +255,6 @@ export class EventMap {
         "circle-stroke-width": 3,
       },
     });
-    if (!this.styleUrl) {
-      this.map.addLayer({
-        id: "events-cluster-count",
-        type: "symbol",
-        source: "events",
-        filter: ["has", "point_count"],
-        layout: {
-          "text-field": ["get", "point_count_abbreviated"],
-          "text-font": ["Open Sans Semibold"],
-          "text-size": 11,
-          "text-allow-overlap": true,
-          "text-ignore-placement": true,
-        },
-        paint: { "text-color": "#231604" },
-      });
-    }
     this.map.addLayer({
       id: "events-point",
       type: "circle",
@@ -251,20 +297,27 @@ export class EventMap {
   }
 
   private bindInteractions(): void {
-    this.map.on("click", "events-clusters", (event) => {
-      const feature = event.features?.[0];
-      const clusterId = feature?.properties?.cluster_id as number | undefined;
-      const source = this.map.getSource("events") as GeoJSONSource | undefined;
-      if (clusterId === undefined || !source || !feature) return;
-      const coordinates = (feature.geometry as Point).coordinates as [number, number];
-      void source.getClusterExpansionZoom(clusterId).then((zoom) => {
-        this.map.easeTo({ center: coordinates, zoom, duration: 600 });
+    // Bound at the map level rather than per layer. MapLibre dispatches a
+    // map-level click with the rendered features under the pointer after the
+    // layer handlers run, so a cluster always wins over a coincidence of the
+    // halo layers underneath it.
+    this.map.on("click", (event) => {
+      const features = this.map.queryRenderedFeatures(event.point, {
+        layers: ["events-clusters", "events-point"],
       });
-    });
-
-    this.map.on("click", "events-point", (event) => {
-      const feature = event.features?.[0];
-      const id = feature?.properties?.id as string | undefined;
+      const cluster = features.find((feature) => feature.properties?.cluster_id !== undefined);
+      if (cluster) {
+        const clusterId = cluster.properties?.cluster_id as number | undefined;
+        const source = this.map.getSource("events") as GeoJSONSource | undefined;
+        if (clusterId === undefined || !source) return;
+        const coordinates = (cluster.geometry as Point).coordinates as [number, number];
+        void source.getClusterExpansionZoom(clusterId).then((zoom) => {
+          this.map.easeTo({ center: coordinates, zoom, duration: 600 });
+        });
+        return;
+      }
+      const point = features.find((feature) => typeof feature.properties?.id === "string");
+      const id = point?.properties?.id as string | undefined;
       if (id) this.opts.onSelect(id);
     });
 
@@ -341,6 +394,42 @@ export class EventMap {
       },
     }));
     source.setData({ type: "FeatureCollection", features });
+    this.map.once("idle", () => this.syncClusterLabels());
+  }
+
+  // Cluster counts are painted locally as DOM markers so the dashboard has no
+  // font or glyph endpoint to fetch, which keeps both basemap modes fully
+  // self-hosted. The circle layer underneath stays clickable; these labels
+  // ignore pointer events. Rendering text into the layer itself would fall back
+  // to a font fetched over the network.
+  private syncClusterLabels(): void {
+    if (!this.ready) return;
+    const features = this.map.queryRenderedFeatures(undefined, {
+      layers: ["events-clusters"],
+    });
+    const seen = new Set<number>();
+    for (const feature of features) {
+      if (feature.geometry.type !== "Point") continue;
+      const clusterId = Number(feature.properties?.cluster_id);
+      const count = Number(feature.properties?.point_count);
+      if (!Number.isFinite(clusterId) || !Number.isFinite(count)) continue;
+      seen.add(clusterId);
+      let marker = this.clusterLabels.get(clusterId);
+      if (!marker) {
+        const node = document.createElement("div");
+        node.className = "cluster-label";
+        node.setAttribute("aria-hidden", "true");
+        marker = new maplibregl.Marker({ element: node, anchor: "center" });
+        this.clusterLabels.set(clusterId, marker);
+      }
+      marker.getElement().textContent = String(count);
+      marker.setLngLat(feature.geometry.coordinates as [number, number]).addTo(this.map);
+    }
+    for (const [clusterId, marker] of this.clusterLabels) {
+      if (seen.has(clusterId)) continue;
+      marker.remove();
+      this.clusterLabels.delete(clusterId);
+    }
   }
 
   setAreas(areas: AreaDisruption[]): void {
@@ -357,6 +446,59 @@ export class EventMap {
         },
       }));
     this.syncAreas();
+  }
+
+  setNeighborhoods(items: Array<{ id: string; name: string; boundary: Polygon | MultiPolygon }>): void {
+    if (!this.offlineBasemap) return;
+    this.neighborhoodFeatures = items
+      .filter((item) => Boolean(item.boundary))
+      .map((item) => ({
+        type: "Feature" as const,
+        geometry: item.boundary,
+        properties: { name: item.name },
+      }));
+    this.syncNeighborhoods();
+  }
+
+  private syncNeighborhoods(): void {
+    if (!this.ready) return;
+    const source = this.map.getSource("neighborhoods") as GeoJSONSource | undefined;
+    if (!source) return;
+    source.setData({ type: "FeatureCollection", features: this.neighborhoodFeatures });
+  }
+
+  // Neighborhood names are HTML markers for the same reason as cluster
+  // counts: no glyph or font request leaves the browser in offline mode.
+  private syncNeighborhoodLabels(): void {
+    if (!this.offlineBasemap || !this.ready) return;
+    const zoom = this.map.getZoom();
+    if (zoom < 10.6) {
+      for (const marker of this.neighborhoodLabels.values()) marker.remove();
+      this.neighborhoodLabels.clear();
+      return;
+    }
+    const seen = new Set<string>();
+    for (const feature of this.neighborhoodFeatures) {
+      const name = feature.properties?.name;
+      const center = geometryCenter(feature.geometry);
+      if (!name || !center) continue;
+      seen.add(name);
+      let marker = this.neighborhoodLabels.get(name);
+      if (!marker) {
+        const node = document.createElement("div");
+        node.className = "neighborhood-label";
+        node.textContent = name;
+        node.setAttribute("aria-hidden", "true");
+        marker = new maplibregl.Marker({ element: node, anchor: "center" });
+        this.neighborhoodLabels.set(name, marker);
+      }
+      marker.setLngLat(center).addTo(this.map);
+    }
+    for (const [name, marker] of this.neighborhoodLabels) {
+      if (seen.has(name)) continue;
+      marker.remove();
+      this.neighborhoodLabels.delete(name);
+    }
   }
 
   private syncAreas(): void {
@@ -439,7 +581,20 @@ export class EventMap {
     for (const event of events) {
       bounds.extend([event.location.longitude, event.location.latitude]);
     }
-    this.map.fitBounds(bounds, { padding: { top: 92, right: 70, bottom: 96, left: 70 }, maxZoom: 12.6, duration: 700 });
+    const camera = this.map.cameraForBounds(bounds, {
+      padding: { top: 72, right: 40, bottom: 64, left: 40 },
+      maxZoom: 12.6,
+    });
+    if (!camera) return;
+    // At city scale the fitted view is often so wide that every event collapses
+    // into one unhelpful cluster. Keep a readable neighborhood view for compact
+    // extents while preserving the true fit for regional data.
+    const lonSpan = bounds.getEast() - bounds.getWest();
+    const latSpan = bounds.getNorth() - bounds.getSouth();
+    const cityScale = Math.max(lonSpan, latSpan * 1.4) <= 0.35;
+    const fittedZoom = camera.zoom ?? 10.2;
+    const zoom = cityScale ? Math.max(fittedZoom, 9.4) : fittedZoom;
+    this.map.easeTo({ center: camera.center, zoom, duration: 700 });
   }
 
   fitArea(id: string): void {
@@ -493,4 +648,3 @@ function circleCoordinates(latitude: number, longitude: number, meters: number, 
   }
   return ring;
 }
-

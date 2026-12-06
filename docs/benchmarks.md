@@ -23,7 +23,7 @@ PostgreSQL, PostGIS, JetStream, HTTP, or client latency.
 - Memory: 31.7 GiB visible
 - Go: go1.27.4 windows/amd64
 - `GOMAXPROCS`: default (24, one per logical processor)
-- Repository: `fetachino/atlasstream`, commit `6f3189a`
+- Repository: `fetachino/atlasstream`, v0.2.0 development tree
 - Run date: 2026-12-05, UTC
 - No CPU pinning, no real-time priority, no background load intentionally introduced.
 
@@ -43,37 +43,37 @@ go test -run '^$' -bench . -benchmem -count=5 \
 
 | Benchmark | Median ns/op | Observed range | B/op | allocs/op |
 | --- | ---: | ---: | ---: | ---: |
-| `BenchmarkProcessDelivery` | 4,688 | 4,647–4,733 | 1,307 | 15 |
-| `BenchmarkValidateCreateEventInput` | 1,089 | 537–1,134 | 144 | 2 |
-| `BenchmarkParseEventType` | 58.5 | 32.6–71.9 | 0 | 0 |
-| `BenchmarkIngestPersistPublish` | 6,282 | 6,020–6,568 | 1,606 | 12 |
+| `BenchmarkProcessDelivery` | 4,993 | 4,835–5,781 | 1,339 | 15 |
+| `BenchmarkValidateCreateEventInput` | 614.4 | 522.8–645.1 | 144 | 2 |
+| `BenchmarkParseEventType` | 32.21 | 31.96–40.84 | 0 | 0 |
+| `BenchmarkIngestPersistPublish` | 3,751 | 3,620–4,831 | 1,670 | 12 |
 
 ### Raw run summary
 
 ```text
-BenchmarkProcessDelivery-24            242106   4733 ns/op   1307 B/op   15 allocs/op
-BenchmarkProcessDelivery-24            270426   4688 ns/op   1307 B/op   15 allocs/op
-BenchmarkProcessDelivery-24            255102   4647 ns/op   1307 B/op   15 allocs/op
-BenchmarkProcessDelivery-24            270573   4655 ns/op   1307 B/op   15 allocs/op
-BenchmarkProcessDelivery-24            251230   4723 ns/op   1307 B/op   15 allocs/op
+BenchmarkProcessDelivery-24            258123   4835 ns/op   1339 B/op   15 allocs/op
+BenchmarkProcessDelivery-24            273468   5357 ns/op   1339 B/op   15 allocs/op
+BenchmarkProcessDelivery-24            227601   5781 ns/op   1339 B/op   15 allocs/op
+BenchmarkProcessDelivery-24            246475   4945 ns/op   1339 B/op   15 allocs/op
+BenchmarkProcessDelivery-24            239198   4993 ns/op   1339 B/op   15 allocs/op
 
-BenchmarkValidateCreateEventInput-24  2304740    537.3 ns/op    144 B/op    2 allocs/op
-BenchmarkValidateCreateEventInput-24  1969750    833.4 ns/op    144 B/op    2 allocs/op
-BenchmarkValidateCreateEventInput-24  1000000   1134 ns/op      144 B/op    2 allocs/op
-BenchmarkValidateCreateEventInput-24  1000000   1098 ns/op      144 B/op    2 allocs/op
-BenchmarkValidateCreateEventInput-24  1000000   1089 ns/op      144 B/op    2 allocs/op
+BenchmarkValidateCreateEventInput-24  2202266    614.4 ns/op    144 B/op    2 allocs/op
+BenchmarkValidateCreateEventInput-24  2118194    522.8 ns/op    144 B/op    2 allocs/op
+BenchmarkValidateCreateEventInput-24  2261636    535.2 ns/op    144 B/op    2 allocs/op
+BenchmarkValidateCreateEventInput-24  2207114    639.2 ns/op    144 B/op    2 allocs/op
+BenchmarkValidateCreateEventInput-24  1859208    645.1 ns/op    144 B/op    2 allocs/op
 
-BenchmarkParseEventType-24           15164880     70.03 ns/op     0 B/op    0 allocs/op
-BenchmarkParseEventType-24           33494758     33.20 ns/op     0 B/op    0 allocs/op
-BenchmarkParseEventType-24           35545339     58.54 ns/op     0 B/op    0 allocs/op
-BenchmarkParseEventType-24           19449008     71.91 ns/op     0 B/op    0 allocs/op
-BenchmarkParseEventType-24           36810102     32.62 ns/op     0 B/op    0 allocs/op
+BenchmarkParseEventType-24           35813090     32.21 ns/op     0 B/op    0 allocs/op
+BenchmarkParseEventType-24           35904278     32.52 ns/op     0 B/op    0 allocs/op
+BenchmarkParseEventType-24           39989601     31.96 ns/op     0 B/op    0 allocs/op
+BenchmarkParseEventType-24           36825630     32.19 ns/op     0 B/op    0 allocs/op
+BenchmarkParseEventType-24           39639151     40.84 ns/op     0 B/op    0 allocs/op
 
-BenchmarkIngestPersistPublish-24      193446   6568 ns/op   1606 B/op   12 allocs/op
-BenchmarkIngestPersistPublish-24      198177   6142 ns/op   1606 B/op   12 allocs/op
-BenchmarkIngestPersistPublish-24      195620   6282 ns/op   1606 B/op   12 allocs/op
-BenchmarkIngestPersistPublish-24      173116   6020 ns/op   1606 B/op   12 allocs/op
-BenchmarkIngestPersistPublish-24      189783   6295 ns/op   1606 B/op   12 allocs/op
+BenchmarkIngestPersistPublish-24      314414   3749 ns/op   1670 B/op   12 allocs/op
+BenchmarkIngestPersistPublish-24      353138   3714 ns/op   1670 B/op   12 allocs/op
+BenchmarkIngestPersistPublish-24      305910   3620 ns/op   1670 B/op   12 allocs/op
+BenchmarkIngestPersistPublish-24      345362   4831 ns/op   1670 B/op   12 allocs/op
+BenchmarkIngestPersistPublish-24      321333   3751 ns/op   1670 B/op   12 allocs/op
 ```
 
 ## Interpretation
@@ -82,10 +82,12 @@ BenchmarkIngestPersistPublish-24      189783   6295 ns/op   1606 B/op   12 alloc
   and attribute normalization and allocates twice per event.
 - Engine delivery handling is the heaviest single-event path measured here because
   it decodes and validates the canonical message, checks terminal state, and writes
-  through the store interface. The 4.7 µs figure is CPU work only; one PostGIS
+  through the store interface. The 5.0 µs figure is CPU work only; one PostGIS
   `BeginProcessing` query will dominate real latency.
 - The ingest benchmark exercises the persist-before-publish contract but not network
-  I/O. Its allocation profile includes the canonical event and attributes.
+  I/O. Its allocation profile includes the canonical event and attributes. The median
+  moved between runs because Windows scheduling dominates this short path; treat the
+  range, not a single run, as the observation.
 - The validation range is wide because the benchmark is short and Windows scheduling
   varies. The median is more useful than either extreme.
 

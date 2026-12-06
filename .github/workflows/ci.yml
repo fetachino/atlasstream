@@ -73,7 +73,7 @@ jobs:
         env:
           ATLAS_TEST_DATABASE_URL: postgres://atlas:atlas@localhost:5432/atlasstream?sslmode=disable
           ATLAS_TEST_NATS_URL: nats://localhost:4222
-        run: go test ./... -count=1 -v
+        run: go test -race ./... -count=1 -v
       - name: Stop NATS
         if: always()
         run: docker rm -f nats-ci || true
@@ -99,9 +99,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose file
-        run: docker compose config --quiet
+      - name: Validate base and HA compose files
+        run: |
+          docker compose config --quiet
+          docker compose -f compose.yaml -f compose.ha.yaml config --quiet
       - name: Build API image
         run: docker build -t atlasstream:ci .
       - name: Build dashboard image
         run: docker build -t atlasstream-web:ci ./web
+
+  kubernetes:
+    name: Kubernetes manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.31.0
+      - name: Render kustomization
+        run: kubectl kustomize deploy/k8s > /tmp/atlasstream-k8s.yaml
+      - name: Verify rendered workloads
+        run: |
+          grep -q 'kind: Deployment' /tmp/atlasstream-k8s.yaml
+          grep -q 'kind: CronJob' /tmp/atlasstream-k8s.yaml
+          grep -q 'kind: HorizontalPodAutoscaler' /tmp/atlasstream-k8s.yaml

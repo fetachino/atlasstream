@@ -1,0 +1,6 @@
+DROP TABLE IF EXISTS dead_letters;
+DROP TABLE IF EXISTS event_assets;
+DROP TABLE IF EXISTS event_areas;
+DROP TABLE IF EXISTS events;
+DROP TABLE IF EXISTS assets;
+DROP TABLE IF EXISTS neighborhoods;

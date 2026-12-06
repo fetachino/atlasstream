@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlasstream-worker
+  namespace: atlasstream
+  labels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: worker}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 1, maxSurge: 1}
+  selector:
+    matchLabels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: worker}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: worker}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: atlasstream
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: worker}
+      containers:
+        - name: atlasstream
+          image: ghcr.io/fetachino/atlasstream:v0.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+          envFrom:
+            - configMapRef: {name: atlasstream-config}
+          env:
+            - {name: ATLAS_ROLE, value: worker}
+            - {name: ATLAS_AUTH_MODE, value: none}
+            - {name: ATLAS_DATABASE_URL, valueFrom: {secretKeyRef: {name: atlasstream-secrets, key: database-url}}}
+            - {name: ATLAS_NATS_URL, valueFrom: {secretKeyRef: {name: atlasstream-secrets, key: nats-url}}}
+            - {name: ATLAS_DB_MAX_CONNS, value: "10"}
+            - {name: ATLAS_FAILURE_LAB_TOKEN, valueFrom: {secretKeyRef: {name: atlasstream-secrets, key: failure-lab-token, optional: true}}}
+          startupProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 200m, memory: 192Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlasstream-worker
+  namespace: atlasstream
+  labels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: worker}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: worker}
+  ports:
+    - {name: http, port: 8080, targetPort: http, protocol: TCP}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: atlasstream-worker
+  namespace: atlasstream
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: worker}

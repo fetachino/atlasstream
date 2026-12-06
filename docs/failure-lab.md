@@ -208,10 +208,16 @@ go test ./internal/failurelab ./internal/api ./internal/engine -count=1 -v
 
 ## Limitations
 
-- Faults affect one API process. A horizontally scaled deployment needs a
-  deliberate operator choice about which instance receives the fault.
+- Faults affect one process. With the split `api` and `worker` Compose roles, the
+  API process has no engine, so `queue_saturation`, `consumer_interruption`, and
+  `worker_termination` need a process running `ATLAS_ROLE=all` (the manual lab
+  command above) or a deployment where the lab is attached to a worker. Do not
+  assume an HA edge will route every request to the faulted API replica.
 - `db_slow` is a fixed 400 ms delay, not a configurable latency distribution.
 - The lab does not partition the network or corrupt the database. Those failure
   modes are outside its scope and should be tested with infrastructure tooling.
 - The control plane has no audit log beyond structured activation/stop logs. Do not
   expose it to untrusted networks even with a token.
+- The lab is separate from API-key authentication and is disabled in production by
+  configuration. It is not a substitute for host-, broker-, or database-level chaos
+  testing.

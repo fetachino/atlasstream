@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlasstream-api
+  namespace: atlasstream
+  labels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: api}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: api}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: api}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: atlasstream
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: api}
+      containers:
+        - name: atlasstream
+          image: ghcr.io/fetachino/atlasstream:v0.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+          envFrom:
+            - configMapRef: {name: atlasstream-config}
+          env:
+            - {name: ATLAS_ROLE, value: api}
+            - {name: ATLAS_DATABASE_URL, valueFrom: {secretKeyRef: {name: atlasstream-secrets, key: database-url}}}
+            - {name: ATLAS_NATS_URL, valueFrom: {secretKeyRef: {name: atlasstream-secrets, key: nats-url}}}
+            - {name: ATLAS_ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: atlasstream-secrets, key: admin-token, optional: true}}}
+            - {name: ATLAS_FAILURE_LAB_TOKEN, valueFrom: {secretKeyRef: {name: atlasstream-secrets, key: failure-lab-token, optional: true}}}
+          volumeMounts:
+            - {name: auth-keys, mountPath: /etc/atlasstream/auth, readOnly: true}
+          startupProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+      volumes:
+        - name: auth-keys
+          secret:
+            secretName: atlasstream-secrets
+            items:
+              - {key: auth-keys.json, path: keys.json}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlasstream-api
+  namespace: atlasstream
+  labels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: api}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: api}
+  ports:
+    - {name: http, port: 80, targetPort: http, protocol: TCP}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: atlasstream-api
+  namespace: atlasstream
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: atlasstream, app.kubernetes.io/component: api}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: atlasstream-api
+  namespace: atlasstream
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: atlasstream-api
+  minReplicas: 2
+  maxReplicas: 8
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Percent, value: 100, periodSeconds: 60}]
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Percent, value: 25, periodSeconds: 60}]
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}

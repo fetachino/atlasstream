@@ -21,14 +21,17 @@ const namespace = "atlas"
 type Metrics struct {
 	registry *prometheus.Registry
 
-	EventsIngested  *prometheus.CounterVec
-	EventsDuplicate *prometheus.CounterVec
-	EventsRejected  *prometheus.CounterVec
-	EventsProcessed *prometheus.CounterVec
-	EventsFailed    *prometheus.CounterVec
-	EventsRetried   *prometheus.CounterVec
-	EventsDead      *prometheus.CounterVec
-	Reconciled      prometheus.Counter
+	EventsIngested   *prometheus.CounterVec
+	EventsDuplicate  *prometheus.CounterVec
+	EventsRejected   *prometheus.CounterVec
+	EventsProcessed  *prometheus.CounterVec
+	EventsFailed     *prometheus.CounterVec
+	EventsRetried    *prometheus.CounterVec
+	EventsDead       *prometheus.CounterVec
+	Reconciled       prometheus.Counter
+	RetentionDeleted *prometheus.CounterVec
+	ConnectorPolls   *prometheus.CounterVec
+	ConnectorEvents  *prometheus.CounterVec
 
 	ProcessingSeconds *prometheus.HistogramVec
 	EndToEndSeconds   prometheus.Histogram
@@ -97,6 +100,18 @@ func NewMetrics(version string) *Metrics {
 			Namespace: namespace, Name: "events_republished_total",
 			Help: "Accepted but unpublished events republished by the reconciler.",
 		}),
+		RetentionDeleted: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Name: "retention_deleted_total",
+			Help: "Rows removed by the retention job.",
+		}, []string{"kind"}),
+		ConnectorPolls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Name: "connector_polls_total",
+			Help: "External connector polls by source and outcome.",
+		}, []string{"source", "outcome"}),
+		ConnectorEvents: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Name: "connector_events_total",
+			Help: "Events emitted by external connectors by outcome.",
+		}, []string{"source", "outcome"}),
 		ProcessingSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: namespace, Name: "event_processing_duration_seconds",
 			Help:    "Time spent processing one event, including enrichment.",
@@ -181,7 +196,8 @@ func NewMetrics(version string) *Metrics {
 
 	reg.MustRegister(
 		m.EventsIngested, m.EventsDuplicate, m.EventsRejected, m.EventsProcessed,
-		m.EventsFailed, m.EventsRetried, m.EventsDead, m.Reconciled,
+		m.EventsFailed, m.EventsRetried, m.EventsDead, m.Reconciled, m.RetentionDeleted,
+		m.ConnectorPolls, m.ConnectorEvents,
 		m.ProcessingSeconds, m.EndToEndSeconds,
 		m.WorkerBusy, m.WorkerTotal, m.WorkerRestarts, m.QueueDepth, m.InFlight,
 		m.JSStreamPending, m.JSAckPending,

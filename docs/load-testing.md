@@ -52,17 +52,22 @@ Useful flags:
 | `-concurrency` | 16 | Concurrent in-flight requests. |
 | `-timeout` | 10s | Per-request timeout. |
 | `-source` | `loadgen` | Source prefix; a random run suffix is appended. |
+| `-api-key` | `$ATLAS_API_KEY` or empty | Adds `Authorization: Bearer` to each ingestion request. |
 | `-json` | false | Emit a machine-readable report. |
 | `-skip-health` | false | Skip preflight `/health`. |
 
 Each run uses a unique source such as `loadtest-6b34e6bd`, so its events can be
-identified and removed without touching other data.
+identified and removed without touching other data. If the API requires keys, pass
+`-api-key "$ATLAS_API_KEY"` or export `ATLAS_API_KEY`; the preflight `/health`
+request is intentionally unauthenticated.
 
 ## Measured result
 
-The following run was executed against a local API with PostgreSQL/PostGIS and
-NATS JetStream running in Docker on the same Windows host. The API was not
-containerized for this run, and no failure was active.
+The following runs were executed against the active-active Compose stack:
+two API replicas and two workers behind Caddy, with PostgreSQL/PostGIS and NATS
+JetStream in Docker on the same Windows host. API-key authentication was enabled.
+A dedicated benchmark key had its request limit raised to 1,000 rps and no daily
+quota; this was a test policy, not the default key policy. No failure was active.
 
 ### Environment
 
@@ -70,20 +75,23 @@ containerized for this run, and no failure was active.
 - Memory: 31.7 GiB
 - OS: Windows 11 Home, build 26300
 - Go: go1.27.4 windows/amd64
-- API: local binary, 8 workers, queue capacity 256, default 200 rps/IP rate limit
+- Edge: Caddy in Docker, plain HTTP on a loopback-published port
+- API: two containerized replicas, 8 workers each, queue capacity 256
+- Workers: two containerized replicas, 8 processing workers each
 - Database: PostgreSQL 16 + PostGIS 3.4 in Docker, local connection
 - Broker: NATS 2.10 JetStream in Docker, local connection
-- Existing data: 72 seeded Seattle events
+- Existing data: the 72 seeded events plus events from earlier exercises
 
-### Command
+### Sustained run
 
 ```bash
 go run ./cmd/loadgen \
-  -url http://127.0.0.1:8081 \
-  -rate 50 \
-  -duration 20s \
-  -concurrency 20 \
-  -source loadtest \
+  -url http://localhost:8090 \
+  -rate 400 \
+  -duration 60s \
+  -concurrency 48 \
+  -source bench-400-auth \
+  -api-key "$ATLAS_BENCH_KEY" \
   -json
 ```
 
@@ -91,46 +99,90 @@ go run ./cmd/loadgen \
 
 ```json
 {
-  "planned": 1000,
-  "completed": 1000,
-  "created": 1000,
+  "planned": 24000,
+  "completed": 24000,
+  "created": 24000,
   "duplicates": 0,
   "failed": 0,
   "transport_errors": 0,
-  "statuses": {"202": 1000},
-  "duration_seconds": 20.149,
-  "throughput_rps": 49.63,
+  "statuses": {"202": 24000},
+  "duration_seconds": 62.118,
+  "throughput_rps": 386.36,
   "latency_ms": {
-    "p50": 10.14,
-    "p95": 44.51,
-    "p99": 65.90,
-    "max": 174.26
+    "p50": 11.244,
+    "p95": 24.224,
+    "p99": 44.657,
+    "max": 387.339
   }
 }
 ```
 
-The target rate was 50 requests/second; achieved ingress throughput was 49.63
-requests/second. Every request returned `202` and there were no transport or
-application errors.
+Every request returned `202`, and all 24,000 events reached `processed`. A direct
+SQL percentile query over those events measured ingestion-to-processed latency:
 
-After the generator finished, the pipeline had already drained the 1,000 new
-events without operator action: the first database-backed summary poll, 0.2 seconds
-after the final response, showed all 1,072 events (`72` seed + `1,000` load) in
-`processed`. That poll reported a p95 processing latency of 2.25 seconds across the
-mixed set. The drain observation is not a separately controlled benchmark; the seed
-events were backfilled through the reconciler and inflate the processing-latency mix.
+| Pipeline latency | p50 | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: |
+| 400 rps sustained run | 112.19 ms | 165.87 ms | 342.38 ms | 2,010.78 ms |
+
+The target was 400 requests/second and the generator achieved 386.36. The gap is
+producer scheduling on the same loaded host, not an API rejection; all planned
+requests completed. The max pipeline latency includes reconciler and worker startup
+effects at the beginning of the run.
+
+### Rate probes
+
+The same stack was probed at higher targets for 30 seconds each. These are
+observations, not a capacity certification.
+
+| Target rps | Achieved rps | Accepted | HTTP p50 | HTTP p95 | HTTP p99 | Processed | Pipeline p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 194.9 | 12,000/12,000 | 11.68 ms | 23.46 ms | 35.63 ms | 12,000/12,000 | 318.88 ms |
+| 400 | 386.36 | 24,000/24,000 | 11.24 ms | 24.22 ms | 44.66 ms | 24,000/24,000 | 165.87 ms |
+| 600 | 573.45 | 18,000/18,000 | 12.19 ms | 29.76 ms | 54.92 ms | 18,000/18,000 | 137.54 ms |
+| 800 | 761.93 | 24,000/24,000 | 8.96 ms | 26.92 ms | 67.62 ms | 24,000/24,000 | 122.93 ms |
+| 1,000 | 939.69 | 30,000/30,000 | 9.88 ms | 50.31 ms | 89.63 ms | 30,000/30,000 | 182.71 ms |
+
+Pipeline p95 is the SQL percentile for that run's events. The 200 rps row used the
+same two-replica layout before authentication was enabled; later rows used the
+benchmark key. The pipeline p95 moved from 319 ms in the first warm-up run to 123–183 ms in later
+runs. That is likely a warm-cache and steady-state effect after restarts, not
+evidence that higher load is faster in general.
+
+A separate 500 rps single-IP probe with the default 200 rps/IP limiter produced
+6,884 `202` responses and 8,116 `429` responses. All 6,884 accepted events were
+processed. That run demonstrates the limiter, not processing capacity.
+
+### Failover exercise
+
+Two exercises were run against the same active-active layout:
+
+1. One API replica was killed while `/ready` was polled. 20/20 probes returned
+   `200`; the maximum observed probe latency was 53 ms.
+2. One worker replica was killed during a 100 rps, 20-second run. All 2,000
+   requests were accepted, all 2,000 events were later `processed`, and HTTP p95
+   was 29.5 ms. Pipeline p50 was 214.95 ms and p95 was 568.14 ms; the maximum was
+   31.5 seconds while the surviving worker drained the queued work.
+
+The killed worker's in-flight message was redelivered by JetStream. The database's
+terminal-state check made the redelivery safe. These exercises do not cover a
+database failover, a NATS cluster election, a network partition, or a full host loss.
+
+At the 1,000 rps target the generator achieved 939.69 rps, so the probe is close to
+the point where the host or generator stops keeping up. It is not a measured
+ceiling; a longer run or different payload mix would move it.
 
 ### What this does not show
 
-- It is not a saturation test. 50 rps is well below the configured 200 rps/IP
-  limit and did not establish a maximum sustainable ingest rate.
-- It is single-host, loopback, no TLS, and no WAN latency. A remote client and a
-  managed database will produce different numbers.
-- It does not exercise multi-instance contention, connection-pool exhaustion, or
-  broker failover.
+- It is single-host and loopback. A remote client, TLS handshake, WAN, and managed
+  database will produce different numbers.
+- The host also runs Docker Desktop, the load generator, and the dashboard. The
+  generator competes for CPU with the system under test.
+- It does not establish a maximum sustainable rate. The 800 rps probe succeeded,
+  but a longer run or a larger payload could expose a different bottleneck.
 - It does not measure MapLibre rendering, browser memory, or Web Vitals.
-- A 20-second run is too short to expose slow leaks, long GC pauses, or storage
+- A 30–60 second run is too short to expose slow leaks, long GC pauses, or storage
   growth. Do not treat it as a soak test.
+- The benchmark key's 1,000 rps limit is not a recommended production policy.
 
 ## Interpreting outcomes
 

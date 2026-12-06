@@ -100,6 +100,13 @@ export interface Summary {
   top_areas: AreaSummary[];
 }
 
+export interface Neighborhood {
+  id: string;
+  name: string;
+  population: number;
+  boundary: GeoJSON.MultiPolygon | GeoJSON.Polygon;
+}
+
 export interface AreaDisruption {
   neighborhood_id: string;
   name: string;

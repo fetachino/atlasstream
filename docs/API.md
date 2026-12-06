@@ -16,9 +16,19 @@ Local base URL: `http://localhost:8080`.
 - Timestamps are RFC 3339 UTC. Coordinates are WGS84 degrees.
 - Lists that can grow use a bounded `limit` and an opaque keyset `cursor`.
 
-The default rate limit is 200 requests/second per client IP with a burst of 400.
-Health, readiness, and metrics endpoints are exempt. A limited request returns
-`429` with `Retry-After`.
+In `api_key` mode every `/api/v1` route requires a key. Send either
+`Authorization: Bearer <key>` or `X-API-Key: <key>`. Missing or unknown keys return
+`401` with `WWW-Authenticate: Bearer realm="atlasstream"`. Keys are bound to a tenant;
+all event reads, writes, lists, and summaries are scoped to that tenant. Rate limits
+and daily quotas are per key. Health, readiness, and metrics endpoints do not require
+a key.
+
+When keys are enabled, rate limiting is per key using the policy in the key file.
+When authentication is disabled (development only), the default is 200 requests per
+second per client IP with a burst of 400. A limited request returns `429` with
+`Retry-After`. A daily quota counts events admitted by that key in the rolling 24
+hours. Quotas are enforced only for new event IDs; an idempotent retry of an existing
+ID is never rejected by quota, and another key in the same tenant has its own count.
 
 ### Error codes
 
@@ -29,13 +39,54 @@ Health, readiness, and metrics endpoints are exempt. A limited request returns
 | `invalid_query` / `invalid_cursor` | 400 | A query parameter or pagination cursor is invalid. |
 | `payload_too_large` | 413 | The request body exceeds the configured limit. |
 | `invalid_id` | 400 | An event path parameter is not a UUID. |
-| `rate_limited` | 429 | The per-IP token bucket is empty. |
-| `not_found` | 404 | The route or event does not exist. |
+| `unauthorized` | 401 | Missing, malformed, or unknown API key. |
+| `rate_limited` | 429 | The per-key or per-IP token bucket is empty. |
+| `quota_exceeded` | 429 | The key’s daily event quota is exhausted; `details` reports `limit`, `used`, and `window`. |
+| `not_found` | 404 | The route or event does not exist in the caller’s tenant. |
 | `id_conflict` | 409 | The UUID exists with different event content. |
 | `publish_unavailable` | 503 | The event is stored but could not be published; retry the request. |
 | `database_unavailable` | 503 | A failure-lab database fault is active. |
 | `not_ready` | 503 | A dependency failed its readiness probe. |
 | `internal_error` | 500 | Unexpected server error; the request ID identifies the log line. |
+
+## Authentication and tenancy
+
+Generate a key with the server binary:
+
+```bash
+./bin/atlasstream keygen local default
+```
+
+The command prints `{"token":"atlas_...","key":{...}}`. Give the `token` to the
+client and place only the `key` object in the JSON keys file:
+
+```json
+{
+  "keys": [
+    {
+      "name": "local",
+      "tenant": "default",
+      "sha256": "…64 lowercase hex characters…",
+      "rate_limit": 20,
+      "rate_burst": 40,
+      "daily_event_quota": 10000
+    }
+  ]
+}
+```
+
+Then start the API with `ATLAS_AUTH_MODE=api_key` and
+`ATLAS_AUTH_KEYS_FILE=/path/to/keys.json` (or the compose host-path variable).
+The token is shown once; only its SHA-256 digest is stored. Keys are read at
+startup, so rotation requires a rolling restart. `daily_event_quota` is optional;
+`0` disables it.
+
+Tenant IDs must match `^[a-z0-9][a-z0-9_-]{1,63}$`. A request cannot read or list
+another tenant’s events: a known event ID from another tenant returns `404`. Event
+IDs are globally unique in this schema, so reusing another tenant’s UUID returns
+`409 id_conflict` rather than creating a second event. The API does not expose a
+tenant-management endpoint; provision keys and tenant identifiers together as a
+deployment secret.
 
 ## Health and operations
 
@@ -115,6 +166,7 @@ Response (202):
 {
   "data": {
     "id": "37f6f54d-1c11-4f0d-9f1b-3b3bcf19a4b4",
+    "tenant_id": "default",
     "type": "road_closure",
     "source": "public-works",
     "severity": 4,

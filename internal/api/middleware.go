@@ -14,12 +14,19 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"golang.org/x/time/rate"
+
+	"github.com/fetachino/atlasstream/internal/auth"
+	"github.com/fetachino/atlasstream/internal/store"
 )
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)")
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") || s.deps.Config.HTTP.TLSCertFile != "" {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -93,7 +100,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-Id")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, X-Request-Id")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions {
@@ -121,9 +128,32 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+func (s *Server) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := s.deps.Auth.Authenticate(r)
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="atlasstream"`)
+			s.jsonError(w, r, http.StatusUnauthorized, "unauthorized", "a valid API key is required", nil)
+			return
+		}
+		ctx := auth.WithPrincipal(r.Context(), principal)
+		ctx = store.WithTenant(ctx, principal.Tenant)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func (s *Server) rateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.limiter == nil || strings.HasPrefix(r.URL.Path, "/health") || strings.HasPrefix(r.URL.Path, "/ready") || strings.HasPrefix(r.URL.Path, "/metrics") {
+		if principal, ok := auth.FromContext(r.Context()); ok && s.deps.Auth.Mode() == auth.ModeAPIKey {
+			if !principal.Allow() {
+				w.Header().Set("Retry-After", "1")
+				s.jsonError(w, r, http.StatusTooManyRequests, "rate_limited", "tenant rate limit exceeded; retry shortly", nil)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if s.limiter == nil {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -1,0 +1,50 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: atlasstream-backup
+  namespace: atlasstream
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 7200
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: pg-dump
+              image: postgres:16-alpine
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  pg_dump "$DATABASE_URL" --format=custom --file="/backups/atlasstream-$stamp.dump"
+                  find /backups -type f -name "*.dump" -mtime +14 -delete
+                  ls -lh "/backups/atlasstream-$stamp.dump"
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef: {name: atlasstream-secrets, key: database-url}
+              volumeMounts:
+                - {name: backups, mountPath: /backups}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: atlasstream-backups

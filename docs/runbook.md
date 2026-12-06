@@ -4,25 +4,38 @@ This runbook covers the local/compose deployment and the failure modes the
 repository is designed to demonstrate. It is a starting point for a real
 on-call rotation, not a substitute for environment-specific procedures.
 
-AtlasStream is currently a single API process backed by PostgreSQL/PostGIS and a
-durable JetStream consumer. Treat the database and the stream as the durable
-system of record; the API process is disposable.
+AtlasStream runs API and worker roles independently. The base Compose file has one
+of each; `compose.ha.yaml` runs two of each behind Caddy. PostgreSQL/PostGIS and the
+JetStream stream are the durable system of record. API and worker processes are
+disposable, and replicas coordinate through advisory locks rather than a leader
+election service.
 
 ## First five minutes
 
+Set the endpoint for the deployment you are debugging. The base stack uses port
+8080; the HA override commonly uses 8090.
+
 ```bash
+API=${ATLAS_API_URL:-http://localhost:8080}
+AUTH=()
+if [ -n "${ATLAS_API_KEY:-}" ]; then AUTH=(-H "Authorization: Bearer $ATLAS_API_KEY"); fi
+
 docker compose ps
-curl -sS http://localhost:8080/health
-curl -sS http://localhost:8080/ready
-docker compose logs --tail=200 api
-curl -sS http://localhost:8080/metrics | grep -E 'atlas_(jetstream_pending|queue_depth|worker_busy|events_dead_lettered_total)'
+curl -sS "$API/health"
+curl -sS "$API/ready"
+docker compose logs --tail=200 api worker
+curl -sS "${AUTH[@]}" "$API/metrics" | grep -E 'atlas_(jetstream_pending|queue_depth|worker_busy|events_dead_lettered_total)'
 ```
 
 Also open the dashboard and Grafana if the observability profile is running:
 
-- Dashboard: `http://localhost:3000` (compose `web` service)
+- Dashboard: `http://localhost:3000` (compose `web`), or `http://localhost:8090` for the HA edge
 - Grafana: `http://localhost:3001` (observability profile; credentials from the environment)
 - Prometheus: `http://localhost:9090` (observability profile)
+
+If the dashboard shows the API-key dialog, the API requires a key. Paste a token
+from the deployment’s key file; the browser keeps it in `sessionStorage`. A `401`
+with `WWW-Authenticate: Bearer` means the key is missing or not recognized.
 
 Record the request ID from any failing response. The API returns it in
 `request_id` and logs it on the `http request` line.
@@ -93,8 +106,43 @@ Common causes and responses:
   `reconciler republished events` log; advise clients to retry with the same ID.
 - **`500 internal_error`**: inspect the request ID in the logs. This is a bug or an
   unhandled dependency error, not a normal backpressure signal.
-- **`429`**: per-IP rate limiting. This is not counted in the 5xx alert. Adjust the
-  caller or the documented limit; do not disable the limit globally.
+- **`429`**: per-key rate limiting or quota exhaustion when authentication is on,
+  or per-IP limiting when it is off. This is not counted in the 5xx alert. Inspect
+  the response `code` (`rate_limited` or `quota_exceeded`) and `Retry-After`;
+  adjust the caller or policy, do not disable limits globally.
+
+## Authentication and tenant failures
+
+| Symptom | Check |
+| --- | --- |
+| `401 unauthorized` | Missing/malformed `Authorization` or `X-API-Key`; key not present in the loaded file; API started without the intended keys file. |
+| `404 not_found` on a known ID | The event belongs to another tenant. This is intentional. Confirm the key’s `tenant` and the event row. |
+| `409 id_conflict` | The UUID exists for a different payload, possibly in another tenant. Do not retry with the same ID; generate a new one or use the original payload. |
+| `429 rate_limited` | Per-key token bucket. Aggregate limits are per API replica because buckets are process-local. |
+| `429 quota_exceeded` | Daily admission quota. `details` reports `limit`, `used`, and `window`. The counter is soft under concurrency, and duplicate IDs do not consume quota. |
+| Worker-only `404` | The process has `ATLAS_ROLE=worker`; public API routes are not mounted. Use health/metrics or an API replica. |
+
+Keys are hashed at startup and are not reloaded afterward. After editing the keys
+file, roll the API replicas, verify one old/new key, and only then remove old keys.
+Never paste a token into a ticket or log; rotate it if it was exposed.
+
+## API replica loss
+
+In Compose HA, Caddy balances across the DNS records for `api`. Without an active
+health-check block, it retries another upstream when a dial fails; the killed
+replica disappears from DNS and the surviving replica serves traffic. In Kubernetes,
+the readiness probe gates endpoints, so a failing replica is removed from the
+Service before it receives new requests.
+
+```bash
+docker compose -f compose.yaml -f compose.ha.yaml ps api
+docker compose -f compose.yaml -f compose.ha.yaml logs --tail=100 api
+for i in $(seq 1 20); do curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8090/ready; done | sort | uniq -c
+```
+
+Do not restart both API replicas at once during an incident. Finish one rollout,
+confirm `/ready`, then roll the next. Existing accepted events remain durable in
+PostgreSQL and JetStream.
 
 ## Slow API
 
@@ -231,6 +279,23 @@ Continuous faults also expire on their own. Restarting the API clears all faults
 because they are process-local. Never expose the failure-lab token or control
 plane to an untrusted network, and never enable it in production.
 
+## Reference geography
+
+Production deployments should import their own WGS84 neighborhood polygons
+and point assets instead of the Seattle demo seed:
+
+```bash
+go run ./cmd/atlasstream geo-import \
+  --neighborhoods ./path/to/neighborhoods.geojson \
+  --assets ./path/to/assets.geojson
+```
+
+The command validates the full catalog, applies pending migrations, and upserts
+all features in one transaction. It never deletes features that are absent from
+the file. Back up PostgreSQL before the first import, and remember that changing
+a polygon does not retroactively re-enrich processed events; replay those events
+if needed. See [geography.md](geography.md) for the format and semantics.
+
 ## Database recovery and the outbox
 
 Accepted events are inserted with `published_at = NULL`. The reconciler publishes
@@ -254,31 +319,75 @@ reconciler log line and `/ready`.
 
 ### Backup and restore
 
-The compose demo does not include automated backups. For a real deployment, back up
-PostgreSQL with `pg_dump` or continuous archiving and treat the JetStream volume as
-durable but rebuildable from the outbox. A simple logical backup:
+The repository provides logical backup wrappers and a Compose `ops` profile:
 
 ```bash
-docker exec atlasstream-postgres-1 pg_dump -U atlas -d atlasstream -Fc > atlasstream.dump
-docker exec -i atlasstream-postgres-1 pg_restore -U atlas -d atlasstream --clean --if-exists < atlasstream.dump
+make backup
+make restore BACKUP=backups/atlasstream-<timestamp>.dump ATLAS_RESTORE_CONFIRM=restore
 ```
 
-Test restores on a separate database. Restoring only the database while keeping an
-old JetStream backlog can cause duplicate deliveries; the engine's idempotency
-guard makes that safe, but expect duplicate acknowledgements in the logs.
+The restore command is destructive and refuses to run without the confirmation
+variable. On Windows, use `scripts/backup.ps1` and `scripts/restore.ps1 -Force`.
+The Kubernetes CronJob writes `pg_dump` files to a PersistentVolumeClaim.
+
+This is not point-in-time recovery. There is no WAL archiving, no off-host copy, and
+no automatic restore verification in production. Treat the output path as part of
+the backup system you must operate. Test a restore into a scratch database before
+relying on it. Restoring only PostgreSQL while keeping an old JetStream backlog can
+cause duplicate deliveries; terminal-state checks make the effects safe, but expect
+redelivery and duplicate acknowledgements in the logs.
+
+### Retention
+
+Workers delete terminal event and dead-letter rows older than the configured ages,
+in batches, under an advisory lock. Check the effective values and the oldest rows:
+
+```bash
+docker exec -it atlasstream-postgres-1 psql -U atlas -d atlasstream -c \
+  "SELECT status, count(*), min(received_at), max(received_at) FROM events GROUP BY status;"
+docker exec -it atlasstream-postgres-1 psql -U atlas -d atlasstream -c \
+  "SELECT count(*), min(created_at), max(created_at) FROM dead_letters;"
+```
+
+Never “fix” retention by deleting `accepted`, `processing`, or `failed` rows. Those
+are work in progress or evidence. If a retention pass is running long, inspect
+locks and batch size before disabling it.
+
+### Migrations and rollback
+
+Startup applies embedded migrations under an advisory lock. To inspect or roll back:
+
+```bash
+./bin/atlasstream migrate-down 1 --yes
+./bin/atlasstream migrate-down all --yes
+```
+
+Down migrations are destructive and should be rehearsed on a restored copy. Rolling
+back `0003_key_quota` drops key attribution and its index; `0002_tenancy` drops
+tenant columns and indexes; `0001_init` drops the event, enrichment, asset, and
+neighborhood tables. Take a backup first. There is
+no online expand/contract automation yet.
 
 ## Security notes
 
+- Set `ATLAS_AUTH_MODE=api_key` and `ATLAS_AUTH_KEYS_FILE` for any shared or public
+  deployment. Production API roles refuse `none` unless the explicit insecure
+  override is set.
+- Mount the keys file read-only. Do not bake tokens into images, the frontend, or
+  Compose environment values. The repository example token is public and local-only.
 - Set `ATLAS_ADMIN_TOKEN` only when replay is needed; an empty token leaves the
   replay route unregistered (`404`).
 - Set a strong, unique `ATLAS_FAILURE_LAB_TOKEN`, keep the lab disabled, and bind
-  the admin surface behind a trusted network or reverse proxy.
-- The API itself has no TLS. Terminate TLS at a reverse proxy in any non-local
-  deployment.
-- Keep PostgreSQL and NATS ports off public interfaces. The compose file publishes
+  the admin surface behind a trusted network. Never enable it in production.
+- Terminate TLS at a trusted ingress or configure `ATLAS_TLS_CERT_FILE` and
+  `ATLAS_TLS_KEY_FILE`. Do not send API keys over plaintext outside localhost.
+- Keep PostgreSQL and NATS ports off public interfaces. The Compose file publishes
   them for local development only.
 - Credentials in `.env` are for local development. Use a secret manager for shared
-  or production environments.
+  or production environments. API keys are loaded at startup; plan rolling restarts
+  for rotation.
+- Tenant isolation is enforced in store queries, not by PostgreSQL RLS. Protect the
+  database credentials as strictly as the API keys.
 
 ## Capacity notes
 
@@ -286,10 +395,14 @@ guard makes that safe, but expect duplicate acknowledgements in the logs.
   database capacity increases contention and retries.
 - The in-process queue is bounded; JetStream is the durable buffer. A full queue
   stops fetches rather than consuming unbounded memory.
-- A single API process is a single point of failure. The durable consumer and
-  idempotent writes make a restart safe, but they do not provide high availability.
-- Horizontal API scaling has not been load-tested in this repository. Do not claim
-  linear scaling without measuring it.
+- Two API and two worker replicas remove the single-process failure observed in the
+  documented exercises. They do not provide database or broker high availability,
+  and they do not make a host failure harmless.
+- Load tests reached an 800 rps target with 24,000/24,000 accepted and a 1,000 rps
+  target with 30,000/30,000 accepted on one Windows/Docker Desktop host. These are
+  observations, not a capacity guarantee. See [load-testing.md](load-testing.md).
+- Rate-limit buckets and failure-lab state are per process. Aggregate behavior
+  across replicas differs from a single process.
 
 ## After an incident
 

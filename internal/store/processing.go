@@ -53,8 +53,8 @@ const loadAssetsSQL = `
 	LIMIT 100`
 
 const insertDeadLetterSQL = `
-	INSERT INTO dead_letters (event_id, subject, reason, attempts, payload)
-	VALUES ($1, $2, $3, $4, $5)
+	INSERT INTO dead_letters (event_id, tenant_id, subject, reason, attempts, payload)
+	VALUES ($1, (SELECT tenant_id FROM events WHERE id = $1), $2, $3, $4, $5)
 	ON CONFLICT (event_id) DO UPDATE
 	SET reason = EXCLUDED.reason, attempts = EXCLUDED.attempts, payload = EXCLUDED.payload`
 
@@ -219,7 +219,7 @@ func (s *Store) RecordDeadLetter(ctx context.Context, dl domain.DeadLetter) erro
 
 // StatusCounts returns event counts per status.
 func (s *Store) StatusCounts(ctx context.Context) (map[domain.Status]int64, error) {
-	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM events GROUP BY status`)
+	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM events WHERE tenant_id = $1 GROUP BY status`, TenantFromContext(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("status counts: %w", err)
 	}

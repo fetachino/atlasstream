@@ -2,11 +2,14 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/fetachino/atlasstream/internal/auth"
 	"github.com/fetachino/atlasstream/internal/domain"
+	"github.com/fetachino/atlasstream/internal/store"
 )
 
 func TestParseEventFilter(t *testing.T) {
@@ -96,5 +99,74 @@ func TestRateLimitRejectsBurst(t *testing.T) {
 	health := apiRequest(t, srv.Handler(), http.MethodGet, "/health", "", "")
 	if health.Code != http.StatusOK {
 		t.Fatalf("health after limit = %d, want 200", health.Code)
+	}
+}
+
+func TestAPIKeyMiddlewareRejectsAndScopesTenant(t *testing.T) {
+	keys, err := auth.New(auth.ModeAPIKey, []auth.Key{{
+		Name: "demo", Tenant: "seattle", SHA256: auth.Hash("token"), RateLimit: 100, RateBurst: 100,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testAPIConfig(false)
+	cfg.HTTP.AuthMode = "api_key"
+	srv := New(Deps{Config: cfg, Auth: keys})
+	var gotTenant string
+	handler := srv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTenant = store.TenantFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	unauthorized := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/v1/events", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", unauthorized.Code)
+	}
+	if unauthorized.Header().Get("WWW-Authenticate") == "" {
+		t.Fatal("missing WWW-Authenticate challenge")
+	}
+
+	authorized := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	handler.ServeHTTP(authorized, req)
+	if authorized.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", authorized.Code, authorized.Body.String())
+	}
+	if gotTenant != "seattle" {
+		t.Fatalf("tenant = %q, want seattle", gotTenant)
+	}
+}
+
+func TestTenantRateLimitRejectsSecondRequest(t *testing.T) {
+	keys, err := auth.New(auth.ModeAPIKey, []auth.Key{{
+		Name: "demo", Tenant: "seattle", SHA256: auth.Hash("token"), RateLimit: 0.001, RateBurst: 1,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testAPIConfig(false)
+	cfg.HTTP.AuthMode = "api_key"
+	srv := New(Deps{Config: cfg, Auth: keys})
+	handler := srv.authenticate(srv.rateLimit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	request := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
+		req.Header.Set("X-API-Key", "token")
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := request(); rec.Code != http.StatusNoContent {
+		t.Fatalf("first status = %d, want 204", rec.Code)
+	}
+	second := request()
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("second status = %d, want 429; body=%s", second.Code, second.Body.String())
+	}
+	if second.Header().Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After = %q", second.Header().Get("Retry-After"))
 	}
 }

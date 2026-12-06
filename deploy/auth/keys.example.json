@@ -1,0 +1,12 @@
+{
+  "keys": [
+    {
+      "name": "local-development",
+      "tenant": "default",
+      "sha256": "600b97154f5c62464dd33ab65d775a9d91845c9f19ae1d2e7f7c9b08930e200d",
+      "rate_limit": 50,
+      "rate_burst": 100,
+      "daily_event_quota": 0
+    }
+  ]
+}

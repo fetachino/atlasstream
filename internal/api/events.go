@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/fetachino/atlasstream/internal/auth"
 	"github.com/fetachino/atlasstream/internal/domain"
 	"github.com/fetachino/atlasstream/internal/ingest"
 	"github.com/fetachino/atlasstream/internal/store"
@@ -43,7 +44,55 @@ func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.deps.Ingest.Ingest(r.Context(), input, time.Now().UTC())
+	principal, authenticated := auth.FromContext(r.Context())
+	if authenticated {
+		// Attribution is derived from the authenticated key, never from JSON.
+		input.APIKeyName = principal.KeyName
+	}
+
+	now := time.Now().UTC()
+	normalized, err := input.Validate(now)
+	if err != nil {
+		var validation *domain.ValidationError
+		if errors.As(err, &validation) {
+			s.jsonError(w, r, http.StatusBadRequest, "validation_error", "request validation failed", validation.Details)
+			return
+		}
+		s.deps.Log.Error("event pre-validation failed", "error", err.Error())
+		s.jsonError(w, r, http.StatusInternalServerError, "internal_error", "could not validate event", nil)
+		return
+	}
+	if input.ID == "" {
+		// Reuse the generated ID so a quota check and the ingest call refer to
+		// the same event rather than generating two random UUIDs.
+		input.ID = normalized.ID.String()
+	}
+	if authenticated && principal.DailyEventQuota > 0 {
+		_, existingErr := s.deps.Store.GetEvent(r.Context(), normalized.ID)
+		if existingErr != nil && !errors.Is(existingErr, domain.ErrNotFound) {
+			s.deps.Log.Error("quota duplicate lookup failed", "error", existingErr.Error())
+			s.jsonError(w, r, http.StatusInternalServerError, "internal_error", "could not check event quota", nil)
+			return
+		}
+		if errors.Is(existingErr, domain.ErrNotFound) {
+			since := now.Add(-24 * time.Hour)
+			used, countErr := s.deps.Store.CountEventsSinceForKey(r.Context(), principal.KeyName, since)
+			if countErr != nil {
+				s.deps.Log.Error("quota count failed", "error", countErr.Error())
+				s.jsonError(w, r, http.StatusInternalServerError, "internal_error", "could not check event quota", nil)
+				return
+			}
+			if used >= principal.DailyEventQuota {
+				w.Header().Set("Retry-After", "3600")
+				s.jsonError(w, r, http.StatusTooManyRequests, "quota_exceeded", "daily event quota exceeded for this API key", map[string]any{
+					"limit": principal.DailyEventQuota, "used": used, "window": "24h",
+				})
+				return
+			}
+		}
+	}
+
+	result, err := s.deps.Ingest.Ingest(r.Context(), input, now)
 	if err != nil {
 		var validation *domain.ValidationError
 		var publishErr *ingest.PublishError
@@ -68,6 +117,10 @@ func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
 	if !result.Created {
 		status = http.StatusOK
 	}
+	// Ingest validates and stores under the request tenant, but the event
+	// returned for a fresh insert was built from the input. Include the
+	// authenticated tenant in the response rather than leaking an empty field.
+	result.Event.TenantID = store.TenantFromContext(r.Context())
 	w.Header().Set("Location", "/api/v1/events/"+result.Event.ID.String())
 	meta := map[string]any{"created": result.Created, "duplicate": result.Duplicate}
 	s.jsonData(w, status, result.Event, meta)

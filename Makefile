@@ -9,7 +9,7 @@ LDFLAGS := -s -w \
   -X github.com/fetachino/atlasstream/internal/version.Commit=$(COMMIT) \
   -X github.com/fetachino/atlasstream/internal/version.BuildDate=$(BUILD_DATE)
 
-.PHONY: help build run fmt fmt-check vet test test-race test-integration cover frontend-install frontend-build frontend-dev docker-up docker-down stack-up stack-down observability-up seed loadtest bench clean
+.PHONY: help build run fmt fmt-check vet test test-race test-integration test-integration-race cover frontend-install frontend-build frontend-dev docker-up docker-down stack-up stack-down observability-up seed loadtest bench backup restore compose-check k8s-check clean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -39,6 +39,11 @@ test-integration: ## Run tests against local PostGIS and NATS
 	ATLAS_TEST_DATABASE_URL=$${ATLAS_TEST_DATABASE_URL:-postgres://atlas:atlas@localhost:5432/atlasstream?sslmode=disable} \
 	ATLAS_TEST_NATS_URL=$${ATLAS_TEST_NATS_URL:-nats://localhost:4222} \
 	$(GO) test ./... -count=1
+
+test-integration-race: ## Run integration tests with the race detector
+	ATLAS_TEST_DATABASE_URL=$${ATLAS_TEST_DATABASE_URL:-postgres://atlas:atlas@localhost:5432/atlasstream?sslmode=disable} \
+	ATLAS_TEST_NATS_URL=$${ATLAS_TEST_NATS_URL:-nats://localhost:4222} \
+	$(GO) test -race ./... -count=1
 
 cover: ## Write coverage profile and summary
 	$(GO) test ./... -coverprofile=coverage.out -count=1
@@ -76,6 +81,19 @@ loadtest: ## Run the load generator against a running API
 
 bench: ## Run reproducible pipeline microbenchmarks
 	$(GO) test -run '^$$' -bench . -benchmem -count=5 ./internal/engine ./internal/domain ./internal/ingest
+
+backup: ## Dump PostgreSQL to ./backups (requires pg_dump)
+	sh scripts/backup.sh
+
+restore: ## Restore a dump; requires BACKUP=path and ATLAS_RESTORE_CONFIRM=restore
+	sh scripts/restore.sh $(BACKUP)
+
+compose-check: ## Validate base and HA Compose configurations
+	docker compose config --quiet
+	docker compose -f compose.yaml -f compose.ha.yaml config --quiet
+
+k8s-check: ## Render the Kubernetes kustomization
+	kubectl kustomize deploy/k8s >/dev/null
 
 clean: ## Remove build artifacts
 	rm -rf bin coverage.out

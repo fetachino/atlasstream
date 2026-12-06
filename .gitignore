@@ -16,6 +16,11 @@ web/coverage/
 .env
 .env.local
 *.local.env
+deploy/auth/*.json
+!deploy/auth/keys.example.json
+deploy/k8s/secret.yaml
+deploy/tls/
+backups/
 
 # Local data and databases
 *.db
@@ -25,6 +30,9 @@ data/
 
 # Load-test artifacts
 loadtest-*.json
+
+# Local working area
+/tmp/
 
 # Test output
 coverage.out

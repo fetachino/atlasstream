@@ -34,6 +34,7 @@ type options struct {
 	concurrency int
 	timeout     time.Duration
 	source      string
+	apiKey      string
 	jsonOutput  bool
 	skipHealth  bool
 }
@@ -126,6 +127,7 @@ func run() error {
 	flag.IntVar(&opt.concurrency, "concurrency", 16, "concurrent HTTP requests")
 	flag.DurationVar(&opt.timeout, "timeout", 10*time.Second, "per-request timeout")
 	flag.StringVar(&opt.source, "source", "loadgen", "event source label")
+	flag.StringVar(&opt.apiKey, "api-key", envOr("ATLAS_API_KEY", ""), "API key for Authorization: Bearer")
 	flag.BoolVar(&opt.jsonOutput, "json", false, "print a JSON report")
 	flag.BoolVar(&opt.skipHealth, "skip-health", false, "skip the preflight health check")
 	flag.Parse()
@@ -184,7 +186,7 @@ func run() error {
 		go func() {
 			defer wg.Done()
 			for item := range jobs {
-				results.add(sendOne(ctx, client, opt.url, source, item))
+				results.add(sendOne(ctx, client, opt.url, source, opt.apiKey, item))
 			}
 		}()
 	}
@@ -260,7 +262,7 @@ func produce(ctx context.Context, rate float64, total int, makeJob func(int) job
 	return nil
 }
 
-func sendOne(ctx context.Context, client *http.Client, baseURL, source string, item job) sample {
+func sendOne(ctx context.Context, client *http.Client, baseURL, source, apiKey string, item job) sample {
 	runLabel, err := json.Marshal(source)
 	if err != nil {
 		return sample{err: err}
@@ -289,6 +291,9 @@ func sendOne(ctx context.Context, client *http.Client, baseURL, source string, i
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "atlasstream-loadgen/1.0")
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
 	started := time.Now()
 	resp, err := client.Do(req)
 	latency := time.Since(started)

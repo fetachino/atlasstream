@@ -19,6 +19,11 @@ import (
 )
 
 // Store is the persistence subset the engine needs.
+// Lease elects one replica for a periodic background job.
+type Lease interface {
+	TryAdvisoryLock(ctx context.Context, key int64) (release func(), acquired bool, err error)
+}
+
 type Store interface {
 	BeginProcessing(ctx context.Context, id uuid.UUID, attempts int) (domain.Event, error)
 	CompleteProcessing(ctx context.Context, id uuid.UUID, attempts int) (domain.Enrichment, error)
@@ -99,6 +104,8 @@ type Engine struct {
 	pub      broker.Publisher
 	metrics  *observability.Metrics
 	log      *slog.Logger
+	lease    Lease
+	leaseKey int64
 
 	queue     chan broker.Delivery
 	space     chan struct{}
@@ -118,6 +125,13 @@ type Engine struct {
 	fetchGate    pauseGate
 	started      bool
 	shutdownOnce sync.Once
+}
+
+// SetLease enables leader election for the reconciler. Without a lease, the
+// engine assumes it is the only replica, which keeps tests and local dev simple.
+func (e *Engine) SetLease(lease Lease, key int64) {
+	e.lease = lease
+	e.leaseKey = key
 }
 
 // New builds an engine. Zero values are replaced with safe defaults.

@@ -33,6 +33,10 @@
           <span class="status-detail" id="status-detail">API + JetStream</span>
         </div>
         <div class="topbar-actions">
+          <button class="btn btn-ghost btn-small auth-btn" id="api-key-btn" type="button" title="Set the API key for this session">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="8.5" width="13" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M6.5 8.5V6.7a3.5 3.5 0 0 1 7 0v1.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+            <span id="api-key-label">API key</span>
+          </button>
           <span class="updated" id="updated-at">Not yet loaded</span>
           <label class="toggle" title="Automatically refresh every 10 seconds">
             <input type="checkbox" id="auto-refresh" checked />
@@ -95,7 +99,7 @@
             <div class="map-shade" aria-hidden="true"></div>
             <div class="map-toolbar">
               <div class="map-title">
-                <span class="eyebrow">Seattle · demo geography</span>
+                <span class="eyebrow">Reference geography</span>
                 <h1>Live infrastructure map</h1>
               </div>
               <div class="map-controls">
@@ -153,6 +157,24 @@
         <div><strong>API request failed</strong><span id="error-message"></span></div>
         <button class="btn btn-ghost btn-small" id="retry-btn" type="button">Retry</button>
       </div>
+      <div class="auth-backdrop" id="auth-backdrop" hidden></div>
+      <section class="auth-dialog" id="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title" hidden>
+        <form id="auth-form">
+          <span class="eyebrow">Authenticated ingest</span>
+          <h2 id="auth-title">Connect to AtlasStream</h2>
+          <p class="auth-copy">Paste a tenant API key. It stays in this browser session and is sent as a bearer token; it is never stored in the bundle.</p>
+          <label class="auth-field">
+            <span>API key</span>
+            <input id="api-key-input" type="password" autocomplete="off" spellcheck="false" placeholder="atlas_..." required />
+          </label>
+          <p class="auth-error" id="auth-error" role="alert" hidden></p>
+          <div class="auth-actions">
+            <button class="auth-forget" id="auth-forget" type="button" hidden>Forget saved key</button>
+            <button class="btn btn-ghost" id="auth-cancel" type="button">Cancel</button>
+            <button class="btn btn-primary" type="submit">Connect</button>
+          </div>
+        </form>
+      </section>
       <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
     </div>
     <noscript>AtlasStream requires JavaScript to render the live map.</noscript>

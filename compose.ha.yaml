@@ -1,0 +1,35 @@
+# Active-active override: two API replicas and two worker replicas share the
+# same database and JetStream consumer. API replicas share the key file; workers
+# do not receive it. Run with:
+#
+#   docker compose -f compose.yaml -f compose.ha.yaml \
+#     --profile dashboard up -d --scale api=2 --scale worker=2
+#
+# Caddy is the only published API entry point and load-balances across API
+# replicas. The base api host port is reset so replicas do not race for it.
+
+services:
+  api:
+    ports: !reset []
+
+  worker:
+    ports: !reset []
+
+  edge:
+    image: caddy:2.8-alpine
+    ports:
+      - "${API_PORT:-8080}:8080"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_started
+    profiles: ["dashboard"]
+    restart: unless-stopped
+
+  prometheus:
+    depends_on:
+      - api
+      - worker

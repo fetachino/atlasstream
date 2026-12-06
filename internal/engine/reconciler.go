@@ -32,6 +32,19 @@ func (e *Engine) RunReconciler(ctx context.Context) {
 }
 
 func (e *Engine) reconcile(ctx context.Context) {
+	if e.lease != nil {
+		release, acquired, err := e.lease.TryAdvisoryLock(ctx, e.leaseKey)
+		if err != nil {
+			if e.log != nil {
+				e.log.Warn("reconciler leader election failed", "error", err.Error())
+			}
+			return
+		}
+		if !acquired {
+			return
+		}
+		defer release()
+	}
 	staleBefore := time.Now().Add(-e.cfg.StalePublishAfter)
 	events, err := e.store.ListUnpublished(ctx, staleBefore, 100)
 	if err != nil {

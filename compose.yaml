@@ -1,7 +1,82 @@
 name: atlasstream
 
-# Local development stack. `docker compose up -d postgres nats` starts only the
-# stateful dependencies used by `go run ./cmd/atlasstream`.
+# Single-host stack for local development and demos. For active-active
+# deployment, add compose.ha.yaml or use the Kubernetes manifests in deploy/k8s.
+
+x-atlas-env: &atlas-env
+  ATLAS_HTTP_ADDR: ":8080"
+  ATLAS_DATABASE_URL: postgres://${POSTGRES_USER:-atlas}:${POSTGRES_PASSWORD:-atlas}@postgres:5432/${POSTGRES_DB:-atlasstream}?sslmode=disable
+  ATLAS_NATS_URL: nats://nats:4222
+  ATLAS_ENV: ${ATLAS_ENV:-development}
+  ATLAS_AUTH_MODE: ${ATLAS_AUTH_MODE:-api_key}
+  ATLAS_AUTH_KEYS_FILE: /etc/atlasstream/keys.json
+  ATLAS_ALLOW_INSECURE_API: ${ATLAS_ALLOW_INSECURE_API:-false}
+  ATLAS_TLS_CERT_FILE: ${ATLAS_TLS_CERT_FILE:-}
+  ATLAS_TLS_KEY_FILE: ${ATLAS_TLS_KEY_FILE:-}
+  ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-info}
+  ATLAS_LOG_FORMAT: ${ATLAS_LOG_FORMAT:-json}
+  ATLAS_READ_TIMEOUT: "${ATLAS_READ_TIMEOUT:-}"
+  ATLAS_WRITE_TIMEOUT: "${ATLAS_WRITE_TIMEOUT:-}"
+  ATLAS_IDLE_TIMEOUT: "${ATLAS_IDLE_TIMEOUT:-}"
+  ATLAS_REQUEST_TIMEOUT: "${ATLAS_REQUEST_TIMEOUT:-}"
+  ATLAS_MAX_BODY_BYTES: "${ATLAS_MAX_BODY_BYTES:-}"
+  ATLAS_DB_MAX_CONNS: "${ATLAS_DB_MAX_CONNS:-}"
+  ATLAS_DB_MIN_CONNS: "${ATLAS_DB_MIN_CONNS:-}"
+  ATLAS_DB_CONNECT_TIMEOUT: "${ATLAS_DB_CONNECT_TIMEOUT:-}"
+  ATLAS_WORKERS: "${ATLAS_WORKERS:-}"
+  ATLAS_QUEUE_DEPTH: "${ATLAS_QUEUE_DEPTH:-}"
+  ATLAS_PROCESS_TIMEOUT: "${ATLAS_PROCESS_TIMEOUT:-}"
+  ATLAS_MAX_ATTEMPTS: "${ATLAS_MAX_ATTEMPTS:-}"
+  ATLAS_RETRY_BASE_DELAY: "${ATLAS_RETRY_BASE_DELAY:-}"
+  ATLAS_RETRY_MAX_DELAY: "${ATLAS_RETRY_MAX_DELAY:-}"
+  ATLAS_ACK_WAIT: "${ATLAS_ACK_WAIT:-}"
+  ATLAS_MAX_ACK_PENDING: "${ATLAS_MAX_ACK_PENDING:-}"
+  ATLAS_RECONCILE_INTERVAL: "${ATLAS_RECONCILE_INTERVAL:-}"
+  ATLAS_STALE_PUBLISH_AFTER: "${ATLAS_STALE_PUBLISH_AFTER:-}"
+  ATLAS_WORKER_RESTART_DELAY: "${ATLAS_WORKER_RESTART_DELAY:-}"
+  ATLAS_NATS_STREAM: "${ATLAS_NATS_STREAM:-ATLAS_EVENTS}"
+  ATLAS_NATS_DLQ_STREAM: "${ATLAS_NATS_DLQ_STREAM:-ATLAS_DEAD_LETTERS}"
+  ATLAS_NATS_SUBJECT_PREFIX: "${ATLAS_NATS_SUBJECT_PREFIX:-events}"
+  ATLAS_NATS_CONSUMER: "${ATLAS_NATS_CONSUMER:-atlas-processor}"
+  ATLAS_NATS_DUPLICATE_WINDOW: "${ATLAS_NATS_DUPLICATE_WINDOW:-}"
+  ATLAS_NATS_MAX_AGE: "${ATLAS_NATS_MAX_AGE:-}"
+  ATLAS_NATS_MAX_BYTES: "${ATLAS_NATS_MAX_BYTES:-}"
+  ATLAS_NATS_CONNECT_WAIT: "${ATLAS_NATS_CONNECT_WAIT:-}"
+  ATLAS_RETENTION_ENABLED: "${ATLAS_RETENTION_ENABLED:-true}"
+  ATLAS_RETENTION_INTERVAL: "${ATLAS_RETENTION_INTERVAL:-}"
+  ATLAS_RETENTION_EVENT_MAX_AGE: "${ATLAS_RETENTION_EVENT_MAX_AGE:-}"
+  ATLAS_RETENTION_DLQ_MAX_AGE: "${ATLAS_RETENTION_DLQ_MAX_AGE:-}"
+  ATLAS_RETENTION_BATCH_SIZE: "${ATLAS_RETENTION_BATCH_SIZE:-}"
+  ATLAS_NWS_ENABLED: "${ATLAS_NWS_ENABLED:-false}"
+  ATLAS_NWS_URL: "${ATLAS_NWS_URL:-https://api.weather.gov/alerts/active}"
+  ATLAS_NWS_INTERVAL: "${ATLAS_NWS_INTERVAL:-}"
+  ATLAS_NWS_TIMEOUT: "${ATLAS_NWS_TIMEOUT:-}"
+  ATLAS_NWS_AREA: "${ATLAS_NWS_AREA:-WA}"
+  ATLAS_NWS_TENANT: "${ATLAS_NWS_TENANT:-default}"
+  ATLAS_RATE_LIMIT_PER_SECOND: "${ATLAS_RATE_LIMIT_PER_SECOND:-}"
+  ATLAS_RATE_LIMIT_BURST: "${ATLAS_RATE_LIMIT_BURST:-}"
+  ATLAS_CORS_ALLOWED_ORIGINS: "${ATLAS_CORS_ALLOWED_ORIGINS:-}"
+  ATLAS_METRICS_ENABLED: "${ATLAS_METRICS_ENABLED:-}"
+  ATLAS_SHUTDOWN_TIMEOUT: "${ATLAS_SHUTDOWN_TIMEOUT:-}"
+  ATLAS_FAILURE_LAB_ENABLED: "${ATLAS_FAILURE_LAB_ENABLED:-false}"
+  ATLAS_FAILURE_LAB_TOKEN: "${ATLAS_FAILURE_LAB_TOKEN:-}"
+  ATLAS_ADMIN_TOKEN: "${ATLAS_ADMIN_TOKEN:-}"
+  ATLAS_TRACING_ENABLED: "${ATLAS_TRACING_ENABLED:-false}"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+  OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-atlasstream}"
+
+x-atlas-service: &atlas-service
+  build:
+    context: .
+    dockerfile: Dockerfile
+  volumes:
+    - "${ATLAS_AUTH_KEYS_FILE_HOST:-./deploy/auth/keys.example.json}:/etc/atlasstream/keys.json:ro"
+  depends_on:
+    postgres:
+      condition: service_healthy
+    nats:
+      condition: service_healthy
+  restart: unless-stopped
 
 services:
   postgres:
@@ -37,68 +112,32 @@ services:
     restart: unless-stopped
 
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *atlas-service
     environment:
-      ATLAS_HTTP_ADDR: ":8080"
-      ATLAS_DATABASE_URL: postgres://${POSTGRES_USER:-atlas}:${POSTGRES_PASSWORD:-atlas}@postgres:5432/${POSTGRES_DB:-atlasstream}?sslmode=disable
-      ATLAS_NATS_URL: nats://nats:4222
-      ATLAS_ENV: ${ATLAS_ENV:-development}
-      ATLAS_LOG_LEVEL: ${ATLAS_LOG_LEVEL:-info}
-      ATLAS_LOG_FORMAT: ${ATLAS_LOG_FORMAT:-json}
-      ATLAS_READ_TIMEOUT: "${ATLAS_READ_TIMEOUT:-}"
-      ATLAS_WRITE_TIMEOUT: "${ATLAS_WRITE_TIMEOUT:-}"
-      ATLAS_IDLE_TIMEOUT: "${ATLAS_IDLE_TIMEOUT:-}"
-      ATLAS_REQUEST_TIMEOUT: "${ATLAS_REQUEST_TIMEOUT:-}"
-      ATLAS_MAX_BODY_BYTES: "${ATLAS_MAX_BODY_BYTES:-}"
-      ATLAS_DB_MAX_CONNS: "${ATLAS_DB_MAX_CONNS:-}"
-      ATLAS_DB_MIN_CONNS: "${ATLAS_DB_MIN_CONNS:-}"
-      ATLAS_DB_CONNECT_TIMEOUT: "${ATLAS_DB_CONNECT_TIMEOUT:-}"
-      ATLAS_WORKERS: "${ATLAS_WORKERS:-}"
-      ATLAS_QUEUE_DEPTH: "${ATLAS_QUEUE_DEPTH:-}"
-      ATLAS_PROCESS_TIMEOUT: "${ATLAS_PROCESS_TIMEOUT:-}"
-      ATLAS_MAX_ATTEMPTS: "${ATLAS_MAX_ATTEMPTS:-}"
-      ATLAS_RETRY_BASE_DELAY: "${ATLAS_RETRY_BASE_DELAY:-}"
-      ATLAS_RETRY_MAX_DELAY: "${ATLAS_RETRY_MAX_DELAY:-}"
-      ATLAS_ACK_WAIT: "${ATLAS_ACK_WAIT:-}"
-      ATLAS_MAX_ACK_PENDING: "${ATLAS_MAX_ACK_PENDING:-}"
-      ATLAS_RECONCILE_INTERVAL: "${ATLAS_RECONCILE_INTERVAL:-}"
-      ATLAS_STALE_PUBLISH_AFTER: "${ATLAS_STALE_PUBLISH_AFTER:-}"
-      ATLAS_WORKER_RESTART_DELAY: "${ATLAS_WORKER_RESTART_DELAY:-}"
-      ATLAS_NATS_STREAM: "${ATLAS_NATS_STREAM:-ATLAS_EVENTS}"
-      ATLAS_NATS_DLQ_STREAM: "${ATLAS_NATS_DLQ_STREAM:-ATLAS_DEAD_LETTERS}"
-      ATLAS_NATS_SUBJECT_PREFIX: "${ATLAS_NATS_SUBJECT_PREFIX:-events}"
-      ATLAS_NATS_CONSUMER: "${ATLAS_NATS_CONSUMER:-atlas-processor}"
-      ATLAS_NATS_DUPLICATE_WINDOW: "${ATLAS_NATS_DUPLICATE_WINDOW:-}"
-      ATLAS_NATS_MAX_AGE: "${ATLAS_NATS_MAX_AGE:-}"
-      ATLAS_NATS_MAX_BYTES: "${ATLAS_NATS_MAX_BYTES:-}"
-      ATLAS_NATS_CONNECT_WAIT: "${ATLAS_NATS_CONNECT_WAIT:-}"
-      ATLAS_RATE_LIMIT_PER_SECOND: "${ATLAS_RATE_LIMIT_PER_SECOND:-}"
-      ATLAS_RATE_LIMIT_BURST: "${ATLAS_RATE_LIMIT_BURST:-}"
-      ATLAS_CORS_ALLOWED_ORIGINS: "${ATLAS_CORS_ALLOWED_ORIGINS:-}"
-      ATLAS_METRICS_ENABLED: "${ATLAS_METRICS_ENABLED:-}"
-      ATLAS_SHUTDOWN_TIMEOUT: "${ATLAS_SHUTDOWN_TIMEOUT:-}"
-      ATLAS_FAILURE_LAB_ENABLED: "${ATLAS_FAILURE_LAB_ENABLED:-false}"
-      ATLAS_FAILURE_LAB_TOKEN: "${ATLAS_FAILURE_LAB_TOKEN:-}"
-      ATLAS_ADMIN_TOKEN: "${ATLAS_ADMIN_TOKEN:-}"
-      ATLAS_TRACING_ENABLED: "${ATLAS_TRACING_ENABLED:-false}"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
-      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-atlasstream}"
+      <<: *atlas-env
+      ATLAS_ROLE: api
     ports:
       - "${API_PORT:-8080}:8080"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      nats:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "/usr/local/bin/atlasstream", "healthcheck", "http://localhost:8080/ready"]
       interval: 10s
       timeout: 3s
       retries: 10
       start_period: 20s
-    restart: unless-stopped
+
+  worker:
+    <<: *atlas-service
+    environment:
+      <<: *atlas-env
+      ATLAS_ROLE: worker
+    # Workers never authenticate public requests and do not receive API keys.
+    volumes: []
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/atlasstream", "healthcheck", "http://localhost:8080/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
 
   web:
     build:
@@ -106,6 +145,7 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE: ${VITE_API_BASE:-}
+        VITE_BASEMAP_MODE: ${VITE_BASEMAP_MODE:-offline}
         VITE_BASEMAP_STYLE: ${VITE_BASEMAP_STYLE:-}
     ports:
       - "${WEB_PORT:-3000}:80"
@@ -127,6 +167,7 @@ services:
       - "${PROMETHEUS_PORT:-9090}:9090"
     depends_on:
       - api
+      - worker
     profiles: ["observability"]
 
   grafana:
@@ -146,8 +187,36 @@ services:
       - prometheus
     profiles: ["observability"]
 
+  backup:
+    image: postgres:16-alpine
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-atlas}
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-atlas}
+      PGDATABASE: ${POSTGRES_DB:-atlasstream}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkdir -p /backups
+        while true; do
+          stamp=$$(date -u +%Y%m%dT%H%M%SZ)
+          pg_dump --format=custom --file=/backups/atlasstream-$$stamp.dump || exit 1
+          find /backups -type f -name "*.dump" -mtime +$$BACKUP_RETENTION_DAYS -delete
+          sleep $$BACKUP_INTERVAL_SECONDS
+        done
+    volumes:
+      - backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles: ["ops"]
+
 volumes:
   postgres-data:
   nats-data:
   prometheus-data:
   grafana-data:
+  backups:

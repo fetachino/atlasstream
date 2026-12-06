@@ -240,6 +240,21 @@ svg { display: block; }
 .neighborhood-filter button { border: 0; background: transparent; color: var(--muted); font-size: 17px; line-height: 1; padding: 0 2px; }
 .neighborhood-filter button:hover { color: var(--text); }
 
+.cluster-label {
+  display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 50%; background: #ffb454; color: #15100a;
+  border: 2px solid #090e14; box-shadow: 0 2px 10px rgb(0 0 0 / 45%);
+  font: 700 11px/1 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: -.02em; pointer-events: none; user-select: none;
+}
+
+.neighborhood-label {
+  pointer-events: none; user-select: none; white-space: nowrap;
+  color: #7d92a6; font-size: 9px; font-weight: 650; letter-spacing: .13em;
+  text-transform: uppercase; text-shadow: 0 1px 4px #060b10, 0 0 8px #060b10;
+  opacity: .82;
+}
+
 .map-status {
   position: absolute; inset: 0; z-index: 8; display: grid; place-items: center;
   color: var(--muted); font-size: 13px; text-align: center; padding: 24px; pointer-events: none;
@@ -460,4 +475,47 @@ svg { display: block; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}
+/* ---------- API key dialog ---------- */
+.auth-btn.is-set { color: var(--ok); border-color: rgb(70 215 160 / 32%); }
+.auth-btn.is-set svg { color: var(--ok); }
+.auth-backdrop {
+  position: fixed; inset: 0; z-index: 80;
+  background: rgb(3 6 10 / 68%);
+  backdrop-filter: blur(4px);
+}
+.auth-dialog {
+  position: fixed; top: 50%; left: 50%; z-index: 81;
+  width: min(440px, calc(100vw - 28px));
+  transform: translate(-50%, -50%);
+  padding: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--panel-raised), var(--panel));
+  box-shadow: 0 30px 100px rgb(0 0 0 / 65%);
+}
+.auth-dialog .eyebrow { color: var(--accent); }
+.auth-dialog h2 { margin: 8px 0 8px; font-size: 21px; letter-spacing: -.015em; }
+.auth-copy { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.auth-field { display: flex; flex-direction: column; gap: 7px; }
+.auth-field span { color: var(--text-soft); font-size: 11px; font-weight: 620; letter-spacing: .08em; text-transform: uppercase; }
+.auth-field input {
+  width: 100%; padding: 11px 12px;
+  border: 1px solid var(--border-strong); border-radius: 9px;
+  background: var(--bg-soft); color: var(--text);
+  font-family: var(--font-mono); font-size: 13px;
+}
+.auth-field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.auth-error { margin: 10px 0 0; color: var(--bad); font-size: 12.5px; }
+.auth-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.auth-forget {
+  margin-right: auto; padding: 0; border: 0; background: none;
+  color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.auth-forget:hover { color: var(--text); }
+@media (max-width: 600px) {
+  .auth-dialog { padding: 20px; }
+  .auth-actions { flex-wrap: wrap; }
+  .auth-forget { width: 100%; margin-bottom: 4px; text-align: left; }
 }

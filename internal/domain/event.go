@@ -145,6 +145,8 @@ func (p Point) Valid() bool {
 // Event is the canonical representation of an infrastructure disruption.
 type Event struct {
 	ID           uuid.UUID                  `json:"id"`
+	TenantID     string                     `json:"tenant_id"`
+	APIKeyName   string                     `json:"-"`
 	Type         EventType                  `json:"type"`
 	Source       string                     `json:"source"`
 	Severity     int                        `json:"severity"`

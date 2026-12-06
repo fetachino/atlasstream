@@ -241,6 +241,20 @@ func TestIngestRejectsIDConflict(t *testing.T) {
 	}
 }
 
+func TestIngestTreatsInvisibleConflictAsIDConflict(t *testing.T) {
+	// A UUID may already exist in another tenant while being invisible to this
+	// tenant. The insert conflicts but the scoped read returns ErrNotFound.
+	store := &fakeStore{created: false, getErr: domain.ErrNotFound}
+	pub := &fakePublisher{}
+	svc := New(store, pub, nil, nil, "events")
+	if _, err := svc.Ingest(context.Background(), testInput(), time.Now().UTC()); !errors.Is(err, domain.ErrIDConflict) {
+		t.Fatalf("expected ErrIDConflict, got %v", err)
+	}
+	if len(pub.snapshot()) != 0 {
+		t.Fatal("invisible conflict was published")
+	}
+}
+
 func TestPublishFailureLeavesEventForReconciler(t *testing.T) {
 	store := &fakeStore{created: true}
 	pub := &fakePublisher{err: errors.New("nats unavailable")}

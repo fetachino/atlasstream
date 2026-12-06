@@ -80,14 +80,14 @@ func (n *NATS) ensureStreams(ctx context.Context) error {
 }
 
 func (n *NATS) ensureStream(ctx context.Context, name, subject string) error {
-	_, err := n.js.Stream(ctx, name)
+	stream, err := n.js.Stream(ctx, name)
 	if err == nil {
-		return nil
+		return validateStreamSubjects(ctx, stream, name, subject)
 	}
 	if !errors.Is(err, jetstream.ErrStreamNotFound) {
 		return fmt.Errorf("look up stream %s: %w", name, err)
 	}
-	_, err = n.js.CreateStream(ctx, jetstream.StreamConfig{
+	stream, err = n.js.CreateStream(ctx, jetstream.StreamConfig{
 		Name:        name,
 		Description: "AtlasStream " + name,
 		Subjects:    []string{subject},
@@ -98,6 +98,14 @@ func (n *NATS) ensureStream(ctx context.Context, name, subject string) error {
 		Discard:     jetstream.DiscardOld,
 		Storage:     jetstream.FileStorage,
 	})
+	if errors.Is(err, jetstream.ErrStreamNameAlreadyInUse) {
+		// Another replica created the stream between our lookup and create.
+		// Adopt it only if it has the subject layout this service expects.
+		stream, err = n.js.Stream(ctx, name)
+		if err == nil {
+			return validateStreamSubjects(ctx, stream, name, subject)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("create stream %s: %w", name, err)
 	}
@@ -105,6 +113,26 @@ func (n *NATS) ensureStream(ctx context.Context, name, subject string) error {
 		n.log.Info("jetstream stream created", "stream", name, "subject", subject)
 	}
 	return nil
+}
+
+func validateStreamSubjects(ctx context.Context, stream jetstream.Stream, name, want string) error {
+	if stream == nil {
+		return fmt.Errorf("stream %s is unavailable", name)
+	}
+	info, err := stream.Info(ctx)
+	if err != nil {
+		return fmt.Errorf("inspect stream %s: %w", name, err)
+	}
+	return validateSubjects(name, info.Config.Subjects, want)
+}
+
+func validateSubjects(name string, subjects []string, want string) error {
+	for _, subject := range subjects {
+		if subject == want {
+			return nil
+		}
+	}
+	return fmt.Errorf("stream %s has subjects %v, want %s", name, subjects, want)
 }
 
 // Close closes the NATS connection.

@@ -16,7 +16,7 @@ import (
 	"github.com/fetachino/atlasstream/internal/domain"
 )
 
-const eventColumns = `e.id, e.event_type, e.source, e.severity, e.description,
+const eventColumns = `e.id, e.tenant_id, e.event_type, e.source, e.severity, e.description,
 	ST_Y(e.geom), ST_X(e.geom), e.status, e.attempts, e.impact_radius_m,
 	e.attributes, COALESCE(e.last_error, ''), e.occurred_at, e.received_at,
 	e.published_at, e.processed_at, e.created_at, e.updated_at`
@@ -36,7 +36,7 @@ type eventScan struct {
 
 func (s *eventScan) dests() []any {
 	return []any{
-		&s.event.ID, &s.typeStr, &s.event.Source, &s.event.Severity, &s.event.Description,
+		&s.event.ID, &s.event.TenantID, &s.typeStr, &s.event.Source, &s.event.Severity, &s.event.Description,
 		&s.event.Location.Latitude, &s.event.Location.Longitude, &s.statusStr, &s.event.Attempts, &s.event.ImpactRadius,
 		&s.attrs, &s.event.LastError, &s.event.OccurredAt, &s.event.ReceivedAt,
 		&s.published, &s.processed, &s.event.CreatedAt, &s.event.UpdatedAt,
@@ -88,14 +88,14 @@ func (s *Store) CreateEvent(ctx context.Context, e domain.Event) (bool, error) {
 	}
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO events (
-		    id, event_type, source, severity, description, geom, status, attempts,
+		    id, tenant_id, api_key_name, event_type, source, severity, description, geom, status, attempts,
 		    impact_radius_m, attributes, occurred_at, received_at
 		) VALUES (
-		    $1, $2, $3, $4, $5,
-		    ST_SetSRID(ST_MakePoint($7, $6), 4326),
-		    $8, $9, $10, $11, $12, $13
+		    $1, $2, $3, $4, $5, $6, $7,
+		    ST_SetSRID(ST_MakePoint($9, $8), 4326),
+		    $10, $11, $12, $13, $14, $15
 		) ON CONFLICT (id) DO NOTHING`,
-		e.ID, string(e.Type), e.Source, e.Severity, e.Description,
+		e.ID, TenantFromContext(ctx), e.APIKeyName, string(e.Type), e.Source, e.Severity, e.Description,
 		e.Location.Latitude, e.Location.Longitude,
 		string(domain.StatusAccepted), 0, e.ImpactRadius, attrs, e.OccurredAt, e.ReceivedAt,
 	)
@@ -116,9 +116,24 @@ func marshalAttributes(attrs map[string]json.RawMessage) ([]byte, error) {
 	return raw, nil
 }
 
+// CountEventsSinceForKey counts events admitted by one API key in the current
+// tenant at or after the supplied instant. It enforces per-key daily ingest
+// quotas without allowing another key in the same tenant to consume them.
+func (s *Store) CountEventsSinceForKey(ctx context.Context, keyName string, since time.Time) (int64, error) {
+	var count int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM events
+		WHERE tenant_id = $1 AND api_key_name = $2 AND received_at >= $3`,
+		TenantFromContext(ctx), keyName, since).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count events for API key: %w", err)
+	}
+	return count, nil
+}
+
 // GetEvent loads one event by ID.
 func (s *Store) GetEvent(ctx context.Context, id uuid.UUID) (domain.Event, error) {
-	row := s.pool.QueryRow(ctx, `SELECT `+eventColumns+` FROM events e WHERE e.id = $1`, id)
+	row := s.pool.QueryRow(ctx, `SELECT `+eventColumns+` FROM events e WHERE e.id = $1 AND e.tenant_id = $2`, id, TenantFromContext(ctx))
 	event, err := scanEvent(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Event{}, domain.ErrNotFound
@@ -171,6 +186,7 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]EventListItem,
 		limit = 50
 	}
 	c := &conditions{}
+	c.add("e.tenant_id = $%d", TenantFromContext(ctx))
 	if len(f.Types) > 0 {
 		c.add("e.event_type = ANY($%d)", eventTypeStrings(f.Types))
 	}

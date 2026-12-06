@@ -30,6 +30,12 @@ func TestFromEnvDefaults(t *testing.T) {
 	if cfg.Observability.MetricsEnabled != true {
 		t.Error("metrics should be enabled by default")
 	}
+	if cfg.Role != RoleAll {
+		t.Errorf("role = %q, want all", cfg.Role)
+	}
+	if cfg.HTTP.AuthMode != "none" {
+		t.Errorf("auth mode = %q, want none", cfg.HTTP.AuthMode)
+	}
 }
 
 func TestFromEnvOverrides(t *testing.T) {
@@ -47,6 +53,12 @@ func TestFromEnvOverrides(t *testing.T) {
 		"ATLAS_WORKER_RESTART_DELAY": "1ms",
 		"ATLAS_LOG_LEVEL":            "warn",
 		"ATLAS_LOG_FORMAT":           "json",
+		"ATLAS_ROLE":                 "worker",
+		"ATLAS_AUTH_MODE":            "api_key",
+		"ATLAS_AUTH_KEYS_FILE":       "/run/secrets/keys.json",
+		"ATLAS_TLS_CERT_FILE":        "/run/tls/tls.crt",
+		"ATLAS_TLS_KEY_FILE":         "/run/tls/tls.key",
+		"ATLAS_ALLOW_INSECURE_API":   "true",
 	}))
 	if err != nil {
 		t.Fatalf("FromEnv: %v", err)
@@ -62,6 +74,18 @@ func TestFromEnvOverrides(t *testing.T) {
 	}
 	if !cfg.FailureLab.Enabled {
 		t.Error("failure lab should be enabled")
+	}
+	if cfg.Role != RoleWorker {
+		t.Errorf("role = %q, want worker", cfg.Role)
+	}
+	if cfg.HTTP.AuthMode != "api_key" || cfg.HTTP.AuthKeysFile != "/run/secrets/keys.json" {
+		t.Errorf("auth config not applied: %+v", cfg.HTTP)
+	}
+	if cfg.HTTP.TLSCertFile != "/run/tls/tls.crt" || cfg.HTTP.TLSKeyFile != "/run/tls/tls.key" {
+		t.Errorf("tls config not applied: %+v", cfg.HTTP)
+	}
+	if !cfg.HTTP.AllowInsecure {
+		t.Error("allow insecure should be parsed")
 	}
 	if cfg.Observability.LogLevel != "warn" || cfg.Observability.LogFormat != "json" {
 		t.Errorf("unexpected log config: %+v", cfg.Observability)
@@ -82,6 +106,10 @@ func TestFromEnvRejectsInvalidValues(t *testing.T) {
 		{"lab without token", "ATLAS_FAILURE_LAB_ENABLED", "true", "FAILURE_LAB_TOKEN"},
 		{"bad log level", "ATLAS_LOG_LEVEL", "verbose", "ATLAS_LOG_LEVEL"},
 		{"bad log format", "ATLAS_LOG_FORMAT", "xml", "ATLAS_LOG_FORMAT"},
+		{"bad role", "ATLAS_ROLE", "cron", "ATLAS_ROLE"},
+		{"bad auth mode", "ATLAS_AUTH_MODE", "session", "ATLAS_AUTH_MODE"},
+		{"api key without file", "ATLAS_AUTH_MODE", "api_key", "ATLAS_AUTH_KEYS_FILE"},
+		{"tls cert without key", "ATLAS_TLS_CERT_FILE", "cert.pem", "ATLAS_TLS_KEY_FILE"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,5 +132,53 @@ func TestFailureLabCannotEnableInProduction(t *testing.T) {
 	}))
 	if err == nil || !strings.Contains(err.Error(), "production") {
 		t.Fatalf("expected production guard, got %v", err)
+	}
+}
+
+func TestProductionWorkerDoesNotNeedTenantAuth(t *testing.T) {
+	cfg, err := FromEnv(envMap(map[string]string{
+		"ATLAS_ENV":       EnvProduction,
+		"ATLAS_ROLE":      RoleWorker,
+		"ATLAS_AUTH_MODE": "none",
+	}))
+	if err != nil {
+		t.Fatalf("worker-only production config should be valid: %v", err)
+	}
+	if cfg.Role != RoleWorker {
+		t.Fatalf("role = %q, want worker", cfg.Role)
+	}
+	if _, err := FromEnv(envMap(map[string]string{
+		"ATLAS_ENV":       EnvProduction,
+		"ATLAS_ROLE":      RoleWorker,
+		"ATLAS_AUTH_MODE": "api_key",
+	})); err != nil {
+		t.Fatalf("worker should not require a key file: %v", err)
+	}
+	if _, err := FromEnv(envMap(map[string]string{
+		"ATLAS_ENV":       EnvProduction,
+		"ATLAS_ROLE":      RoleAPI,
+		"ATLAS_AUTH_MODE": "api_key",
+	})); err == nil {
+		t.Fatal("API role must still require a key file")
+	}
+}
+
+func TestProductionRequiresAuthentication(t *testing.T) {
+	_, err := FromEnv(envMap(map[string]string{"ATLAS_ENV": EnvProduction}))
+	if err == nil || !strings.Contains(err.Error(), "ATLAS_AUTH_MODE") {
+		t.Fatalf("expected production auth guard, got %v", err)
+	}
+	if _, err := FromEnv(envMap(map[string]string{
+		"ATLAS_ENV":            EnvProduction,
+		"ATLAS_AUTH_MODE":      "api_key",
+		"ATLAS_AUTH_KEYS_FILE": "/run/secrets/keys.json",
+	})); err != nil {
+		t.Fatalf("explicit production auth should be valid: %v", err)
+	}
+	if _, err := FromEnv(envMap(map[string]string{
+		"ATLAS_ENV":                EnvProduction,
+		"ATLAS_ALLOW_INSECURE_API": "true",
+	})); err != nil {
+		t.Fatalf("explicit insecure override should be valid: %v", err)
 	}
 }

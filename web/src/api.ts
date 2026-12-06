@@ -1,6 +1,39 @@
-import type { ApiEnvelope, AreaDisruption, EventDetail, EventRecord, Overview, Summary } from "./types";
+import type { ApiEnvelope, AreaDisruption, EventDetail, EventRecord, Neighborhood, Overview, Summary } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "";
+const API_KEY_STORAGE = "atlasstream.apiKey";
+
+function readStoredKey(): string {
+  try {
+    return window.sessionStorage.getItem(API_KEY_STORAGE) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+let apiKey = readStoredKey();
+
+export function getApiKey(): string {
+  return apiKey;
+}
+
+export function hasApiKey(): boolean {
+  return apiKey.length > 0;
+}
+
+export function setApiKey(value: string): void {
+  apiKey = value.trim();
+  try {
+    if (apiKey) window.sessionStorage.setItem(API_KEY_STORAGE, apiKey);
+    else window.sessionStorage.removeItem(API_KEY_STORAGE);
+  } catch {
+    // Private browsing can reject storage; the in-memory key still works.
+  }
+}
+
+export function clearApiKey(): void {
+  setApiKey("");
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -29,8 +62,10 @@ async function request<T>(
   params: Record<string, string | number | undefined | null> = {},
   signal?: AbortSignal,
 ): Promise<ApiEnvelope<T>> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (apiKey) headers.Authorization = "Bearer " + apiKey;
   const response = await fetch(API_BASE + path + buildQuery(params), {
-    headers: { Accept: "application/json" },
+    headers,
     signal,
   });
 
@@ -75,6 +110,10 @@ export const api = {
       limit: params.limit ?? 8,
       min_severity: params.minSeverity ?? 1,
     }, signal);
+  },
+
+  neighborhoods(signal?: AbortSignal): Promise<ApiEnvelope<Neighborhood[]>> {
+    return request<Neighborhood[]>("/api/v1/neighborhoods", {}, signal);
   },
 
   listEvents(params: ListParams = {}, signal?: AbortSignal): Promise<ApiEnvelope<EventRecord[]>> {

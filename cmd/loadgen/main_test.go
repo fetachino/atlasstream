@@ -52,6 +52,9 @@ func TestSendOneMatchesAPIContract(t *testing.T) {
 		if r.Header.Get("Content-Type") != "application/json" {
 			t.Errorf("content type = %q", r.Header.Get("Content-Type"))
 		}
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("authorization = %q", r.Header.Get("Authorization"))
+		}
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 			t.Errorf("decode body: %v", err)
 		}
@@ -61,7 +64,7 @@ func TestSendOneMatchesAPIContract(t *testing.T) {
 	defer server.Close()
 
 	client := &http.Client{Timeout: 2 * time.Second}
-	result := sendOne(context.Background(), client, server.URL, "loadgen-test", job{
+	result := sendOne(context.Background(), client, server.URL, "loadgen-test", "test-key", job{
 		index:       3,
 		eventType:   domain.TypeTransitDelay,
 		severity:    4,

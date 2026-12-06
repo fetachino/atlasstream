@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,13 +22,23 @@ const (
 	EnvProduction  = "production"
 )
 
+// Roles select which runtime components a process starts.
+const (
+	RoleAll    = "all"
+	RoleAPI    = "api"
+	RoleWorker = "worker"
+)
+
 // Config is the fully resolved application configuration.
 type Config struct {
 	Env             string
+	Role            string
 	HTTP            HTTP
 	Database        Database
 	NATS            NATS
+	Connectors      Connectors
 	Engine          Engine
+	Retention       Retention
 	FailureLab      FailureLab
 	Observability   Observability
 	ShutdownTimeout time.Duration
@@ -45,6 +56,28 @@ type HTTP struct {
 	RateBurst      int
 	CORSOrigins    []string
 	AdminToken     string
+	AuthMode       string
+	AuthKeysFile   string
+	AllowInsecure  bool
+	TLSCertFile    string
+	TLSKeyFile     string
+}
+
+// Connectors holds optional live feed settings. Connectors ingest through the
+// normal validation and persistence path, so they get the same guarantees as
+// API traffic.
+type Connectors struct {
+	NWS NWSConnector
+}
+
+// NWSConnector polls active National Weather Service alerts.
+type NWSConnector struct {
+	Enabled  bool
+	URL      string
+	Interval time.Duration
+	Timeout  time.Duration
+	Area     string
+	Tenant   string
 }
 
 // Database holds PostgreSQL connection pool settings.
@@ -81,6 +114,16 @@ type Engine struct {
 	ReconcileInterval  time.Duration
 	StalePublishAfter  time.Duration
 	WorkerRestartDelay time.Duration
+}
+
+// Retention controls automatic cleanup of terminal event data. Reference
+// geography is never deleted by this job.
+type Retention struct {
+	Enabled          bool
+	Interval         time.Duration
+	EventMaxAge      time.Duration
+	DeadLetterMaxAge time.Duration
+	BatchSize        int
 }
 
 // FailureLab holds fault-injection settings. The lab is disabled by default
@@ -121,7 +164,8 @@ func Load() (*Config, error) {
 func FromEnv(get func(string) (string, bool)) (*Config, error) {
 	p := &parser{get: get}
 	cfg := &Config{
-		Env: p.str("ATLAS_ENV", EnvDevelopment),
+		Env:  p.str("ATLAS_ENV", EnvDevelopment),
+		Role: p.str("ATLAS_ROLE", RoleAll),
 		HTTP: HTTP{
 			Addr:           p.str("ATLAS_HTTP_ADDR", ":8080"),
 			ReadTimeout:    p.duration("ATLAS_READ_TIMEOUT", 10*time.Second),
@@ -133,6 +177,11 @@ func FromEnv(get func(string) (string, bool)) (*Config, error) {
 			RateBurst:      p.int("ATLAS_RATE_LIMIT_BURST", 400),
 			CORSOrigins:    p.list("ATLAS_CORS_ALLOWED_ORIGINS", []string{"http://localhost:5173", "http://localhost:4173", "http://localhost:3000"}),
 			AdminToken:     p.str("ATLAS_ADMIN_TOKEN", ""),
+			AuthMode:       strings.ToLower(p.str("ATLAS_AUTH_MODE", "none")),
+			AuthKeysFile:   p.str("ATLAS_AUTH_KEYS_FILE", ""),
+			AllowInsecure:  p.bool("ATLAS_ALLOW_INSECURE_API", false),
+			TLSCertFile:    p.str("ATLAS_TLS_CERT_FILE", ""),
+			TLSKeyFile:     p.str("ATLAS_TLS_KEY_FILE", ""),
 		},
 		Database: Database{
 			URL:            p.str("ATLAS_DATABASE_URL", "postgres://atlas:atlas@localhost:5432/atlasstream?sslmode=disable"),
@@ -151,6 +200,14 @@ func FromEnv(get func(string) (string, bool)) (*Config, error) {
 			MaxBytes:      p.int64("ATLAS_NATS_MAX_BYTES", 1<<30),
 			ConnectWait:   p.duration("ATLAS_NATS_CONNECT_WAIT", 10*time.Second),
 		},
+		Connectors: Connectors{NWS: NWSConnector{
+			Enabled:  p.bool("ATLAS_NWS_ENABLED", false),
+			URL:      p.str("ATLAS_NWS_URL", "https://api.weather.gov/alerts/active"),
+			Interval: p.duration("ATLAS_NWS_INTERVAL", 2*time.Minute),
+			Timeout:  p.duration("ATLAS_NWS_TIMEOUT", 15*time.Second),
+			Area:     strings.ToUpper(p.str("ATLAS_NWS_AREA", "WA")),
+			Tenant:   p.str("ATLAS_NWS_TENANT", "default"),
+		}},
 		Engine: Engine{
 			Workers:            p.int("ATLAS_WORKERS", 8),
 			QueueDepth:         p.int("ATLAS_QUEUE_DEPTH", 256),
@@ -163,6 +220,13 @@ func FromEnv(get func(string) (string, bool)) (*Config, error) {
 			ReconcileInterval:  p.duration("ATLAS_RECONCILE_INTERVAL", 30*time.Second),
 			StalePublishAfter:  p.duration("ATLAS_STALE_PUBLISH_AFTER", 10*time.Second),
 			WorkerRestartDelay: p.duration("ATLAS_WORKER_RESTART_DELAY", 250*time.Millisecond),
+		},
+		Retention: Retention{
+			Enabled:          p.bool("ATLAS_RETENTION_ENABLED", true),
+			Interval:         p.duration("ATLAS_RETENTION_INTERVAL", time.Hour),
+			EventMaxAge:      p.duration("ATLAS_RETENTION_EVENT_MAX_AGE", 30*24*time.Hour),
+			DeadLetterMaxAge: p.duration("ATLAS_RETENTION_DLQ_MAX_AGE", 90*24*time.Hour),
+			BatchSize:        p.int("ATLAS_RETENTION_BATCH_SIZE", 5000),
 		},
 		FailureLab: FailureLab{
 			Enabled: p.bool("ATLAS_FAILURE_LAB_ENABLED", false),
@@ -194,6 +258,26 @@ func (c *Config) validate() error {
 	case EnvDevelopment, EnvTest, EnvStaging, EnvProduction:
 	default:
 		errs = append(errs, errors.New("ATLAS_ENV must be one of development, test, staging, production"))
+	}
+	switch c.Role {
+	case RoleAll, RoleAPI, RoleWorker:
+	default:
+		errs = append(errs, errors.New("ATLAS_ROLE must be one of all, api, worker"))
+	}
+	switch c.HTTP.AuthMode {
+	case "none":
+		if c.Env == EnvProduction && c.Role != RoleWorker && !c.HTTP.AllowInsecure {
+			errs = append(errs, errors.New("ATLAS_AUTH_MODE must be api_key in production unless ATLAS_ALLOW_INSECURE_API=true"))
+		}
+	case "api_key":
+		if c.Role != RoleWorker && c.HTTP.AuthKeysFile == "" {
+			errs = append(errs, errors.New("ATLAS_AUTH_KEYS_FILE is required when ATLAS_AUTH_MODE=api_key"))
+		}
+	default:
+		errs = append(errs, errors.New("ATLAS_AUTH_MODE must be none or api_key"))
+	}
+	if (c.HTTP.TLSCertFile == "") != (c.HTTP.TLSKeyFile == "") {
+		errs = append(errs, errors.New("ATLAS_TLS_CERT_FILE and ATLAS_TLS_KEY_FILE must be set together"))
 	}
 	if c.HTTP.Addr == "" {
 		errs = append(errs, errors.New("ATLAS_HTTP_ADDR must not be empty"))
@@ -233,6 +317,30 @@ func (c *Config) validate() error {
 		if err != nil || u.Scheme == "" || u.Host == "" {
 			errs = append(errs, fmt.Errorf("invalid CORS origin %q", origin))
 		}
+	}
+	if c.Connectors.NWS.Enabled {
+		u, err := url.Parse(c.Connectors.NWS.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("ATLAS_NWS_URL must be an absolute HTTP(S) URL"))
+		}
+		if c.Connectors.NWS.Interval <= 0 || c.Connectors.NWS.Timeout <= 0 {
+			errs = append(errs, errors.New("ATLAS_NWS_INTERVAL and ATLAS_NWS_TIMEOUT must be positive"))
+		}
+		if strings.TrimSpace(c.Connectors.NWS.Area) == "" {
+			errs = append(errs, errors.New("ATLAS_NWS_AREA must not be empty"))
+		}
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,63}$`).MatchString(c.Connectors.NWS.Tenant) {
+			errs = append(errs, errors.New("ATLAS_NWS_TENANT must be a lowercase tenant identifier"))
+		}
+	}
+	if c.Retention.Interval <= 0 || c.Retention.EventMaxAge <= 0 || c.Retention.DeadLetterMaxAge <= 0 {
+		errs = append(errs, errors.New("retention intervals and ages must be positive"))
+	}
+	if c.Retention.BatchSize < 1 || c.Retention.BatchSize > 100000 {
+		errs = append(errs, errors.New("ATLAS_RETENTION_BATCH_SIZE must be between 1 and 100000"))
+	}
+	if c.Retention.DeadLetterMaxAge < c.Retention.EventMaxAge {
+		errs = append(errs, errors.New("ATLAS_RETENTION_DLQ_MAX_AGE must be >= ATLAS_RETENTION_EVENT_MAX_AGE"))
 	}
 	if c.FailureLab.Enabled && c.Env == EnvProduction {
 		errs = append(errs, errors.New("ATLAS_FAILURE_LAB_ENABLED must not be set in production"))

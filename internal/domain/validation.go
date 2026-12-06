@@ -60,7 +60,10 @@ func (v *ValidationError) Error() string {
 
 // CreateEventInput is the wire representation accepted by POST /api/v1/events.
 type CreateEventInput struct {
-	ID          string                     `json:"id"`
+	ID string `json:"id"`
+	// APIKeyName is set by the HTTP layer from the authenticated principal;
+	// it is never accepted from request JSON.
+	APIKeyName  string                     `json:"-"`
 	Type        string                     `json:"type"`
 	Source      string                     `json:"source"`
 	Severity    int                        `json:"severity"`
@@ -139,6 +142,7 @@ func (in CreateEventInput) Validate(now time.Time) (Event, error) {
 
 	return Event{
 		ID:           id,
+		APIKeyName:   strings.TrimSpace(in.APIKeyName),
 		Type:         eventType,
 		Source:       source,
 		Severity:     in.Severity,

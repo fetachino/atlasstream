@@ -1,5 +1,5 @@
 import "./styles.css";
-import { api, ApiError } from "./api";
+import { api, ApiError, clearApiKey, getApiKey, hasApiKey, setApiKey } from "./api";
 import {
   EVENT_TYPES,
   type AreaDisruption,
@@ -30,6 +30,9 @@ import { $, el, errorMessage, prefersDrawer } from "./ui";
 
 const WINDOW_SECONDS = 86_400;
 const REFRESH_MS = 10_000;
+const OFFLINE_BASEMAP =
+  (((import.meta.env.VITE_BASEMAP_MODE as string | undefined) ?? "offline").toLowerCase()) ===
+  "offline";
 
 interface DashboardState {
   events: EventRecord[];
@@ -113,13 +116,56 @@ const dom = {
   detailContent: $("detail-content"),
   backdrop: $("drawer-backdrop"),
   clearNeighborhood: $<HTMLButtonElement>("clear-neighborhood"),
+  apiKeyBtn: $<HTMLButtonElement>("api-key-btn"),
+  apiKeyLabel: $("api-key-label"),
+  authDialog: $<HTMLElement>("auth-dialog"),
+  authBackdrop: $<HTMLElement>("auth-backdrop"),
+  authForm: $<HTMLFormElement>("auth-form"),
+  authInput: $<HTMLInputElement>("api-key-input"),
+  authError: $("auth-error"),
+  authCancel: $<HTMLButtonElement>("auth-cancel"),
+  authForget: $<HTMLButtonElement>("auth-forget"),
 } as const;
 
 let map: EventMap | null = null;
 let searchTimer: number | undefined;
+let neighborhoodsLoaded = false;
 
 function windowSince(): string {
   return new Date(Date.now() - WINDOW_SECONDS * 1000).toISOString();
+}
+
+function updateAuthButton(): void {
+  const configured = hasApiKey();
+  dom.apiKeyLabel.textContent = configured ? "Key set" : "API key";
+  dom.apiKeyBtn.classList.toggle("is-set", configured);
+  dom.apiKeyBtn.setAttribute("aria-label", configured ? "API key is set; change it" : "Set API key");
+  dom.authForget.hidden = !configured;
+}
+
+function openAuthDialog(message = ""): void {
+  dom.authInput.value = getApiKey();
+  dom.authError.textContent = message;
+  dom.authError.hidden = message === "";
+  dom.authDialog.hidden = false;
+  dom.authBackdrop.hidden = false;
+  updateAuthButton();
+  window.setTimeout(() => dom.authInput.focus(), 0);
+}
+
+function closeAuthDialog(): void {
+  dom.authDialog.hidden = true;
+  dom.authBackdrop.hidden = true;
+}
+
+function handleAuthError(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 401) return false;
+  openAuthDialog(
+    hasApiKey()
+      ? "That API key was rejected. Check the tenant and try again."
+      : "This API requires a tenant key. Paste one to connect.",
+  );
+  return true;
 }
 
 function visibleEvents(): EventRecord[] {
@@ -168,16 +214,30 @@ async function refresh(initial = false): Promise<void> {
     state.initialized = true;
     hideError();
     renderAll();
+    if (OFFLINE_BASEMAP && !neighborhoodsLoaded) void loadNeighborhoods();
     if (initial) map?.fitEvents(state.events);
   } catch (error) {
     state.apiError = errorMessage(error);
     showError(state.apiError);
+    handleAuthError(error);
     if (!state.initialized) {
       setMapStatus("Unable to load events from the API. Retrying automatically.", true);
     }
   } finally {
     state.loading = false;
     setRefreshBusy(false);
+  }
+}
+
+async function loadNeighborhoods(): Promise<void> {
+  if (!map || neighborhoodsLoaded) return;
+  neighborhoodsLoaded = true;
+  try {
+    const response = await api.neighborhoods();
+    map.setNeighborhoods(response.data);
+  } catch (error) {
+    neighborhoodsLoaded = false;
+    console.warn("neighborhood basemap unavailable", error);
   }
 }
 
@@ -574,6 +634,7 @@ async function selectEvent(id: string): Promise<void> {
     if (seq !== state.detailSeq) return;
     renderDetailError(dom.detailContent, errorMessage(error), closeDetail);
     showError(errorMessage(error));
+    handleAuthError(error);
   }
 }
 
@@ -628,6 +689,7 @@ async function loadMore(): Promise<void> {
     renderMap();
   } catch (error) {
     showError(errorMessage(error));
+    handleAuthError(error);
   } finally {
     state.loadingMore = false;
     dom.loadMore.disabled = false;
@@ -693,6 +755,30 @@ function bindEvents(): void {
   dom.loadMore.addEventListener("click", () => void loadMore());
   dom.clearNeighborhood.addEventListener("click", clearNeighborhood);
   dom.backdrop.addEventListener("click", closeDetail);
+  dom.apiKeyBtn.addEventListener("click", () => openAuthDialog());
+  dom.authCancel.addEventListener("click", closeAuthDialog);
+  dom.authBackdrop.addEventListener("click", closeAuthDialog);
+  dom.authForget.addEventListener("click", () => {
+    clearApiKey();
+    dom.authInput.value = "";
+    dom.authError.hidden = true;
+    updateAuthButton();
+    dom.authInput.focus();
+  });
+  dom.authForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const key = dom.authInput.value.trim();
+    if (!key) {
+      dom.authError.textContent = "Enter an API key first.";
+      dom.authError.hidden = false;
+      return;
+    }
+    setApiKey(key);
+    updateAuthButton();
+    closeAuthDialog();
+    hideError();
+    void refresh(true);
+  });
 
   dom.search.addEventListener("input", () => {
     window.clearTimeout(searchTimer);
@@ -704,7 +790,9 @@ function bindEvents(): void {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeDetail();
+    if (event.key !== "Escape") return;
+    if (!dom.authDialog.hidden) closeAuthDialog();
+    else closeDetail();
   });
   window.addEventListener("resize", () => {
     if (!prefersDrawer()) closeDrawer();
@@ -712,6 +800,7 @@ function bindEvents(): void {
 }
 
 function init(): void {
+  updateAuthButton();
   renderLegend();
   renderChips();
   renderDetailEmpty(dom.detailContent);

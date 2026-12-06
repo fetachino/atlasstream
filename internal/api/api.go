@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 
+	"github.com/fetachino/atlasstream/internal/auth"
 	"github.com/fetachino/atlasstream/internal/broker"
 	"github.com/fetachino/atlasstream/internal/config"
 	"github.com/fetachino/atlasstream/internal/engine"
@@ -25,6 +26,7 @@ import (
 type Deps struct {
 	Config     config.Config
 	Store      *store.Store
+	Auth       *auth.Authenticator
 	Ingest     *ingest.Service
 	Engine     *engine.Engine
 	Publisher  broker.Publisher
@@ -32,6 +34,8 @@ type Deps struct {
 	FailureLab *failurelab.Controller
 	Metrics    *observability.Metrics
 	Log        *slog.Logger
+	// WorkerOnly exposes health and metrics without the public API surface.
+	WorkerOnly bool
 }
 
 // Server owns the router and long-lived handler state.
@@ -44,6 +48,9 @@ type Server struct {
 
 // New builds the HTTP handler.
 func New(d Deps) *Server {
+	if d.Auth == nil {
+		d.Auth = auth.NewNone()
+	}
 	s := &Server{deps: d, startedAt: time.Now().UTC()}
 	if d.Config.HTTP.RateLimit > 0 {
 		s.limiter = newIPLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst)
@@ -59,13 +66,11 @@ func (s *Server) routes() http.Handler {
 	r := chi.NewRouter()
 	r.Use(s.recoverer)
 	r.Use(chimw.RequestID)
-	r.Use(chimw.RealIP)
+	// Do not trust X-Forwarded-For from arbitrary clients. The per-IP limiter
+	// is a development fallback; production uses per-key buckets.
 	r.Use(s.securityHeaders)
 	r.Use(s.cors)
 	r.Use(s.instrument)
-	if s.limiter != nil {
-		r.Use(s.rateLimit)
-	}
 	r.Use(s.failureLabGate)
 	r.Use(chimw.Timeout(s.deps.Config.HTTP.RequestTimeout))
 
@@ -75,15 +80,25 @@ func (s *Server) routes() http.Handler {
 		r.Method(http.MethodGet, "/metrics", s.deps.Metrics.Handler())
 	}
 
+	if s.deps.WorkerOnly {
+		return r
+	}
+
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Post("/events", s.createEvent)
-		r.Get("/events", s.listEvents)
-		r.Get("/events/nearby", s.nearbyEvents)
-		r.Get("/events/{id}", s.getEvent)
-		r.Get("/areas/affected", s.affectedAreas)
-		r.Get("/neighborhoods", s.neighborhoods)
-		r.Get("/metrics/summary", s.metricsSummary)
-		r.Get("/system/overview", s.overview)
+		r.Group(func(r chi.Router) {
+			r.Use(s.authenticate)
+			if s.limiter != nil || s.deps.Auth.Mode() == auth.ModeAPIKey {
+				r.Use(s.rateLimit)
+			}
+			r.Post("/events", s.createEvent)
+			r.Get("/events", s.listEvents)
+			r.Get("/events/nearby", s.nearbyEvents)
+			r.Get("/events/{id}", s.getEvent)
+			r.Get("/areas/affected", s.affectedAreas)
+			r.Get("/neighborhoods", s.neighborhoods)
+			r.Get("/metrics/summary", s.metricsSummary)
+			r.Get("/system/overview", s.overview)
+		})
 
 		if s.deps.Config.HTTP.AdminToken != "" {
 			r.Route("/admin", func(r chi.Router) {
